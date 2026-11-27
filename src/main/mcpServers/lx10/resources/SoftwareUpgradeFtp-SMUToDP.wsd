@@ -1,0 +1,40 @@
+@startuml
+
+title SMU重构（升级）星载基站流程
+
+participant "星务软件或SMU（或MCP Server）" as SMU
+participant "数字处理器\星载基站" as DP
+
+' alt "自主重构过程初始化"
+'     SMU -> DP : 重构准备请求(3403H)
+'     DP -> SMU : 重构准备应答(3405H)
+' end alt
+
+alt "文件传输"
+    SMU -> DP : FTP文件下载通知请求(01D1H)
+    note over DP
+        异步处理文件下载请求
+    end note
+    DP -> SMU : 文件下载通知应答(01BFH)
+
+    alt "loop"
+        note over SMU
+            持续通过不断查询文件传输结果，直到文件传输完成
+        end note
+        SMU -> DP : FTP文件传输结果查询(01DAH)
+        DP -> SMU : FTP文件传输结果查询应答(01DBH)
+    end alt
+end alt
+
+alt "触发重构流程"
+    SMU -> DP : 重构开始(340AH)
+    alt "loop"
+        note over SMU
+            重构开始后，持续通过不断查询重构结果，以确认重构是否完成
+        end note
+        SMU -> DP : 重构结果查询(340EH)
+        DP -> SMU : 重构结果查询应答(340FH)
+    end alt
+end alt
+
+@enduml

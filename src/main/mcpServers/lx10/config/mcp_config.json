@@ -1,0 +1,102 @@
+{
+  "logging": {
+    "level": "INFO",
+    "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    "file": "satellite_mcp_server.log"
+  },
+  "tod_broadcast_settings": {
+    "fixed_start_time": "2024-03-17T23:00:00"
+  },
+  "ftp_server": {
+    "enabled": true,
+    "host": "",
+    "permit_foreign_addresses": false
+  },
+  "auto_start_tasks": {
+    "ephemeris_default": {
+      "enabled": true,
+      "type": "ephemeris",
+      "auto_start": false,
+      "scheduled_start_time": "2025-10-14T15:30:00",
+      "parameters": {
+        "cmd_id": 1,
+        "local_or_neighbour": 85,
+        "sat_id": 1,
+        "cell_id": "0102030405",
+        "valid": 85,
+        "position_x": -4628788,
+        "position_y": 2121624,
+        "position_z": 908050,
+        "speed_x": -47015,
+        "speed_y": -61615,
+        "speed_z": -95924,
+        "semi_major_5bytes": "000344C186",
+        "eccentricity": 97504,
+        "perigee_argument": 133902393,
+        "ascending_longitude": 256429173,
+        "inclination": 37361370,
+        "mean_anomaly": 258859089,
+        "data_source": "simulation",
+        "continuous_send": true,
+        "interval": 1
+      }
+    },
+    "quaternion_default": {
+      "enabled": true,
+      "type": "quaternion",
+      "auto_start": false,
+      "scheduled_start_time": "2024-12-20T15:30:00",
+      "parameters": {
+        "command_code": 2,
+        "time_subseconds": 4660,
+        "validity": 85,
+        "quaternion_q0": 1,
+        "quaternion_q1": 0,
+        "quaternion_q2": 0,
+        "quaternion_q3": 0,
+        "angular_velocity_wx": 0.01,
+        "angular_velocity_wy": -0.02,
+        "angular_velocity_wz": 0.03,
+        "padding": 170,
+        "continuous_send": true,
+        "interval": 1
+      }
+    },
+    "tod_broadcast_default": {
+      "enabled": true,
+      "type": "tod_broadcast",
+      "auto_start": false,
+      "scheduled_start_time": "2024-12-20T15:30:00",
+      "parameters": {
+        "cmd_id": 0,
+        "integer_seconds": null,
+        "decimal_seconds": 0,
+        "continuous_send": true,
+        "interval": 1
+      }
+    },
+    "navigation_default": {
+      "enabled": true,
+      "type": "navigation",
+      "auto_start": false,
+      "scheduled_start_time": "2024-12-20T15:30:00",
+      "parameters": {
+        "cmd_id": 2560,
+        "toc": 1234567890,
+        "af0": 123456,
+        "af1": 789,
+        "af2": 12,
+        "alpha0": 18,
+        "alpha1": 52,
+        "alpha2": 86,
+        "alpha3": 120,
+        "beta0": 154,
+        "beta1": 188,
+        "beta2": 222,
+        "beta3": 240,
+        "continuous_send": true,
+        "interval": 1
+      }
+    }
+  }
+}
