@@ -14,6 +14,7 @@ import { DEFAULT_SIDEBAR_ICONS } from '@renderer/config/sidebar'
 import db from '@renderer/databases'
 import i18n from '@renderer/i18n'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@renderer/services/AssistantService'
+import { migrateLx10Servers } from '@renderer/services/managedMcpServers'
 import {
   Assistant,
   isSystemProvider,
@@ -2174,6 +2175,16 @@ const migrateConfig = {
       logger.error('migrate 136 error', error as Error)
       return state
     }
+  },
+  '137': (state: RootState) => {
+    if (state.mcp?.servers) state.mcp.servers = migrateLx10Servers(state.mcp.servers, true)
+    if (state.assistants) {
+      const assistants = [state.assistants.defaultAssistant, ...(state.assistants.assistants || [])]
+      for (const assistant of assistants) {
+        if (assistant?.mcpServers) assistant.mcpServers = migrateLx10Servers(assistant.mcpServers, false)
+      }
+    }
+    return state
   }
 }
 

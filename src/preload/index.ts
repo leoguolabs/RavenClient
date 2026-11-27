@@ -325,6 +325,10 @@ const api = {
     getServerVersion: (server: MCPServer): Promise<string | null> =>
       ipcRenderer.invoke(IpcChannel.Mcp_GetServerVersion, server)
   },
+  mcpCatalog: {
+    sync: (packageId?: string): Promise<import('@shared/mcpCatalog').McpCatalogSnapshot> =>
+      ipcRenderer.invoke(IpcChannel.McpCatalog_Sync, packageId)
+  },
   python: {
     execute: (script: string, context?: Record<string, any>, timeout?: number) =>
       ipcRenderer.invoke(IpcChannel.Python_Execute, script, context, timeout)

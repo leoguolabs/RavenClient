@@ -192,7 +192,6 @@ export class FTPService implements IFTPService {
     try {
       if (shouldLog) {
         logger.info(`[FTPService] Starting FTP server connection: ${ftpConfig.host}:${ftpConfig.port}`)
-        logger.info(`[FTPService] FTP configuration:`, ftpConfig)
       }
 
       // Connect to FTP server

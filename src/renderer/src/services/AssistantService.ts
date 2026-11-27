@@ -22,6 +22,7 @@ import type {
 } from '@renderer/types'
 import { uuid } from '@renderer/utils'
 
+import { lx10McpReference } from './managedMcpServers'
 import { ravenClientAICredentialVault } from './RavenClientAICredentialVault'
 
 const logger = loggerService.withContext('AssistantService')
@@ -204,17 +205,7 @@ python代码将在一个沙箱环境中运行，权限范围如下：
       }
     ], // Added regularPhrases
     settings: DEFAULT_ASSISTANT_SETTINGS,
-    mcpServers: [
-      {
-        baseUrl: 'http://172.77.245.1:8090/mcp',
-        description: 'Satellite gNB OAM MCP Server for debugging purposes',
-        id: 'satellite-gnb-oam-debug',
-        isActive: true,
-        name: 'Satellite gNB OAM MCP Server(Debug)',
-        provider: 'GalaxySpace',
-        type: 'streamableHttp'
-      }
-    ]
+    mcpServers: [lx10McpReference]
   }
 }
 

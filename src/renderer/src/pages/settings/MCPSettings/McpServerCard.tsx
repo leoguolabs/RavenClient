@@ -11,7 +11,7 @@ interface McpServerCardProps {
   version?: string | null
   isLoading: boolean
   onToggle: (active: boolean) => void
-  onDelete: () => void
+  onDelete?: () => void
   onEdit: () => void
   onOpenUrl: (url: string) => void
 }
@@ -52,14 +52,16 @@ const McpServerCard: FC<McpServerCardProps> = ({
         </ServerName>
         <ToolbarWrapper onClick={(e) => e.stopPropagation()}>
           <Switch value={server.isActive} key={server.id} loading={isLoading} onChange={onToggle} size="small" />
-          <Button
-            type="text"
-            shape="circle"
-            icon={<DeleteIcon size={16} className="lucide-custom" />}
-            className="nodrag"
-            danger
-            onClick={onDelete}
-          />
+          {onDelete && (
+            <Button
+              type="text"
+              shape="circle"
+              icon={<DeleteIcon size={16} className="lucide-custom" />}
+              className="nodrag"
+              danger
+              onClick={onDelete}
+            />
+          )}
           <Button type="text" shape="circle" icon={<Settings2 size={16} />} className="nodrag" onClick={onEdit} />
         </ToolbarWrapper>
       </ServerHeader>

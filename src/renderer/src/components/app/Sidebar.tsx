@@ -24,6 +24,7 @@ import {
   Package,
   Settings,
   Sparkle,
+  Store,
   Sun,
   TerminalSquare,
   User
@@ -66,25 +67,6 @@ const Sidebar: FC = () => {
       $isFullscreen={isFullscreen}
       id="app-sidebar"
       style={{ backgroundColor, zIndex: minappShow ? 10000 : 'initial' }}>
-      <Dropdown
-        trigger={['click']}
-        placement="bottomLeft"
-        menu={{
-          items: [
-            { key: 'account', label: userName, icon: <User size={14} />, disabled: true },
-            { type: 'divider' },
-            { key: 'logout', label: t('agents.aiservice.auth.logout'), icon: <LogOut size={14} />, danger: true }
-          ],
-          onClick: ({ key }) => key === 'logout' && void logout()
-        }}>
-        {isEmoji(avatar) ? (
-          <EmojiAvatar className="sidebar-avatar" size={31} fontSize={18}>
-            {avatar}
-          </EmojiAvatar>
-        ) : (
-          <AvatarImg src={avatar || UserAvatar} draggable={false} className="nodrag" />
-        )}
-      </Dropdown>
       <MainMenusContainer>
         <Menus onClick={hideMinappPopup}>
           <MainMenus />
@@ -126,6 +108,35 @@ const Sidebar: FC = () => {
           </StyledLink>
         </Tooltip>
       </Menus>
+      <Dropdown
+        trigger={['click']}
+        placement="topLeft"
+        menu={{
+          items: [
+            { key: 'account', label: userName, icon: <User size={14} />, disabled: true },
+            { key: 'mcp-store', label: t('settings.mcp.catalog.title'), icon: <Store size={14} /> },
+            { type: 'divider' },
+            { key: 'logout', label: t('agents.aiservice.auth.logout'), icon: <LogOut size={14} />, danger: true }
+          ],
+          onClick: ({ key }) => {
+            if (key === 'logout') void logout()
+            if (key === 'mcp-store') {
+              hideMinappPopup()
+              void to('/mcp-store')
+            }
+          }
+        }}>
+        <AccountButton type="button" aria-label={userName} title={userName} data-testid="raven-account-menu">
+          {isEmoji(avatar) ? (
+            <EmojiAvatar size={26} fontSize={16}>
+              {avatar}
+            </EmojiAvatar>
+          ) : (
+            <Avatar size={26} src={avatar || UserAvatar} draggable={false} />
+          )}
+          <span>{userName}</span>
+        </AccountButton>
+      </Dropdown>
     </Container>
   )
 }
@@ -191,22 +202,33 @@ const Container = styled.div<{ $isFullscreen: boolean }>`
   height: ${({ $isFullscreen }) => (isMac && !$isFullscreen ? 'calc(100vh - var(--navbar-height))' : '100vh')};
   -webkit-app-region: drag !important;
   margin-top: ${({ $isFullscreen }) => (isMac && !$isFullscreen ? 'var(--navbar-height)' : 0)};
-
-  .sidebar-avatar {
-    margin-bottom: ${isMac ? '12px' : '12px'};
-    margin-top: ${isMac ? '0px' : '2px'};
-    -webkit-app-region: none;
-  }
 `
 
-const AvatarImg = styled(Avatar)`
-  width: 31px;
-  height: 31px;
-  background-color: var(--color-background-soft);
-  margin-bottom: ${isMac ? '12px' : '12px'};
-  margin-top: ${isMac ? '0px' : '2px'};
+const AccountButton = styled.button`
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  gap: 2px;
+  width: calc(var(--sidebar-width) - 8px);
+  margin-top: 6px;
+  padding: 4px 1px;
   border: none;
+  border-radius: 8px;
+  background: transparent;
   cursor: pointer;
+  color: var(--color-text-2);
+  -webkit-app-region: no-drag;
+  &:hover {
+    background: var(--color-background-soft);
+  }
+  > span:last-child {
+    display: block;
+    width: 100%;
+    font-size: 9px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
 `
 
 const MainMenusContainer = styled.div`

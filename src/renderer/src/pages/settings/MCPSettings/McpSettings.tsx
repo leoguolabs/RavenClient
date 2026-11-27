@@ -2,7 +2,6 @@ import { loggerService } from '@logger'
 import { DeleteIcon } from '@renderer/components/Icons'
 import { useTheme } from '@renderer/context/ThemeProvider'
 import { useMCPServer, useMCPServers } from '@renderer/hooks/useMCPServers'
-import MCPDescription from '@renderer/pages/settings/MCPSettings/McpDescription'
 import { MCPPrompt, MCPResource, MCPServer, MCPTool } from '@renderer/types'
 import { formatMcpError } from '@renderer/utils/error'
 import { Badge, Button, Flex, Form, Input, Radio, Select, Switch, Tabs, TabsProps } from 'antd'
@@ -57,7 +56,7 @@ const PipRegistry: Registry[] = [
   { name: '腾讯云', url: 'https://mirrors.cloud.tencent.com/pypi/simple/' }
 ]
 
-type TabKey = 'settings' | 'description' | 'tools' | 'prompts' | 'resources'
+type TabKey = 'settings' | 'tools' | 'prompts' | 'resources'
 
 const parseKeyValueString = (str: string): Record<string, string> => {
   const result: Record<string, string> = {}
@@ -267,13 +266,16 @@ const McpSettings: React.FC = () => {
       const mcpServer: MCPServer = {
         id: server.id,
         name: values.name,
-        type: values.serverType || server.type,
+        type: server.managedPackageId ? 'stdio' : values.serverType || server.type,
+        managedPackageId: server.managedPackageId,
         description: values.description,
         isActive: values.isActive,
         registryUrl: values.registryUrl,
         searchKey: server.searchKey,
         timeout: values.timeout || server.timeout,
         longRunning: values.longRunning,
+        disabledTools: server.disabledTools,
+        disabledAutoApproveTools: server.disabledAutoApproveTools,
         // Preserve existing advanced properties if not set in the form
         provider: values.provider || server.provider,
         providerUrl: values.providerUrl || server.providerUrl,
@@ -300,6 +302,7 @@ const McpSettings: React.FC = () => {
 
       if (server.isActive) {
         try {
+          if (server.managedPackageId) await window.api.mcp.stopServer(server)
           await window.api.mcp.restartServer(mcpServer)
           updateMCPServer({ ...mcpServer, isActive: true })
           window.message.success({ content: t('settings.mcp.updateSuccess'), key: 'mcp-update-success' })
@@ -512,7 +515,7 @@ const McpSettings: React.FC = () => {
           <Form.Item name="description" label={t('settings.mcp.description')}>
             <TextArea rows={2} placeholder={t('common.description')} />
           </Form.Item>
-          {server.type !== 'inMemory' && (
+          {server.type !== 'inMemory' && !server.managedPackageId && (
             <Form.Item
               name="serverType"
               label={t('settings.mcp.type')}
@@ -566,12 +569,11 @@ const McpSettings: React.FC = () => {
           )}
           {serverType === 'stdio' && (
             <>
-              <Form.Item
-                name="command"
-                label={t('settings.mcp.command')}
-                rules={[{ required: serverType === 'stdio', message: '' }]}>
-                <Input placeholder="uvx or npx" onChange={(e) => handleCommandChange(e.target.value)} />
-              </Form.Item>
+              {!server.managedPackageId && (
+                <Form.Item name="command" label={t('settings.mcp.command')} rules={[{ required: true, message: '' }]}>
+                  <Input placeholder="uvx or npx" onChange={(e) => handleCommandChange(e.target.value)} />
+                </Form.Item>
+              )}
 
               {isShowRegistry && registry && (
                 <Form.Item
@@ -618,7 +620,15 @@ const McpSettings: React.FC = () => {
               </Form.Item>
 
               <Form.Item name="env" label={t('settings.mcp.env')} tooltip={t('settings.mcp.envTooltip')}>
-                <TextArea rows={3} placeholder={`KEY1=value1\nKEY2=value2`} style={{ fontFamily: 'monospace' }} />
+                <TextArea
+                  rows={server.managedPackageId === 'lx10-satellite' ? 7 : 3}
+                  placeholder={
+                    server.managedPackageId === 'lx10-satellite'
+                      ? 'RAVEN_LX10_DEVICE_IP=\nRAVEN_LX10_SOURCE_IP=\nRAVEN_LX10_SMU_PORT=10030\nRAVEN_LX10_SMU_REPLY_PORT=10031\nRAVEN_LX10_FTP_BIND_IP=\nRAVEN_LX10_FTP_USERNAME=\nRAVEN_LX10_FTP_PASSWORD='
+                      : 'KEY1=value1\nKEY2=value2'
+                  }
+                  style={{ fontFamily: 'monospace' }}
+                />
               </Form.Item>
             </>
           )}
@@ -693,14 +703,6 @@ const McpSettings: React.FC = () => {
     }
   ]
 
-  if (server.searchKey) {
-    tabs.push({
-      key: 'description',
-      label: t('settings.mcp.tabs.description'),
-      children: <MCPDescription searchKey={server.searchKey} />
-    })
-  }
-
   if (server.isActive) {
     tabs.push(
       {
@@ -737,12 +739,14 @@ const McpSettings: React.FC = () => {
               <ServerName className="text-nowrap">{server?.name}</ServerName>
               {serverVersion && <VersionBadge count={serverVersion} color="blue" />}
             </Flex>
-            <Button
-              danger
-              icon={<DeleteIcon size={14} className="lucide-custom" />}
-              type="text"
-              onClick={() => onDeleteMcpServer(server)}
-            />
+            {!server.managedPackageId && (
+              <Button
+                danger
+                icon={<DeleteIcon size={14} className="lucide-custom" />}
+                type="text"
+                onClick={() => onDeleteMcpServer(server)}
+              />
+            )}
           </Flex>
           <Flex align="center" gap={16}>
             <Switch

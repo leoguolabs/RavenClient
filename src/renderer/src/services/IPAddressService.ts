@@ -2,6 +2,7 @@ import { loggerService } from '@logger'
 import store from '@renderer/store'
 import { getSatelliteGnbOamIP } from '@renderer/store/mcp'
 import { MCPServer } from '@renderer/types'
+import { LX10_MCP_SERVER_ID } from '@shared/mcpCatalog'
 
 const logger = loggerService.withContext('IPAddressService')
 
@@ -173,11 +174,13 @@ class IPAddressService {
     password: string = 'anonymous',
     remotePath: string = '/firmware'
   ) {
+    const profile = store.getState().mcp.servers.find((server) => server.id === LX10_MCP_SERVER_ID)?.env
+    const localFtp = profile?.RAVEN_LX10_FTP_BIND_IP ? profile : undefined
     return {
       host: this.getCurrentIP(),
-      port,
-      username,
-      password,
+      port: Number(localFtp?.RAVEN_LX10_FTP_PORT) || port,
+      username: localFtp?.RAVEN_LX10_FTP_USERNAME || username,
+      password: localFtp?.RAVEN_LX10_FTP_PASSWORD || password,
       remotePath
     }
   }

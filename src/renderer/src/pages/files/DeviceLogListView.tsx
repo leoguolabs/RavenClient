@@ -35,15 +35,7 @@ interface DeviceLogFile {
 
 // FTP配置
 const getFTPConfig = () => {
-  // 使用动态IP地址服务获取FTP配置
-  const dynamicFTPConfig = ipAddressService.getFTPConfig()
-  return {
-    host: dynamicFTPConfig.host, // 使用动态获取的IP地址
-    port: 10002,
-    username: 'anonymous',
-    password: 'anonymous',
-    remotePath: '/logs'
-  }
+  return { ...ipAddressService.getFTPConfig(), remotePath: '/logs' }
 }
 
 interface DeviceLogListViewProps {}
@@ -137,7 +129,6 @@ const DeviceLogListView: FC<DeviceLogListViewProps> = () => {
       }
       try {
         const ftpConfig = getFTPConfig()
-        console.log('[DeviceLogListView] FTP配置:', ftpConfig)
         const ftpService = new FtpService(ftpConfig)
         console.log('[DeviceLogListView] 调用FTP服务listFiles...')
         const ftpFiles = await ftpService.listFiles()

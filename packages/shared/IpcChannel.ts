@@ -85,6 +85,7 @@ export enum IpcChannel {
   Mcp_UploadDxt = 'mcp:upload-dxt',
   Mcp_AbortTool = 'mcp:abort-tool',
   Mcp_GetServerVersion = 'mcp:get-server-version',
+  McpCatalog_Sync = 'mcp-catalog:sync',
   Mcp_GetSatelliteIP = 'mcp:get-satellite-ip',
 
   // Python

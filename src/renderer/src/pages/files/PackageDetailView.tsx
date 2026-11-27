@@ -194,15 +194,7 @@ const PackageDetailView: FC<PackageDetailViewProps> = ({ package: pkg, onClose, 
 
   // Handle upload to device (FTP)
   const handleUploadToDevice = async () => {
-    // 使用动态IP地址服务获取FTP配置
-    const dynamicFTPConfig = ipAddressService.getFTPConfig()
-    const ftpConfig = {
-      host: dynamicFTPConfig.host, // 使用动态获取的IP地址
-      port: 10002,
-      username: 'anonymous',
-      password: 'anonymous',
-      remotePath: '/firmware'
-    }
+    const ftpConfig = { ...ipAddressService.getFTPConfig(), remotePath: '/firmware' }
 
     loggerService.info('使用动态IP地址进行FTP上传', {
       host: ftpConfig.host,

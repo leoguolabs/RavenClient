@@ -471,14 +471,7 @@ class DeviceLogMonitorService {
    * 获取 FTP 配置
    */
   private getFTPConfig(): FtpConfig {
-    const dynamicFTPConfig = ipAddressService.getFTPConfig()
-    return {
-      host: dynamicFTPConfig.host,
-      port: 10002,
-      username: 'anonymous',
-      password: 'anonymous',
-      remotePath: '/logs'
-    }
+    return { ...ipAddressService.getFTPConfig(), remotePath: '/logs' }
   }
 
   /**

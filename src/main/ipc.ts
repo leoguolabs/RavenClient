@@ -27,6 +27,7 @@ import { fileStorage as fileManager } from './services/FileStorage'
 import FileService from './services/FileSystemService'
 import { ftpService } from './services/FTPService'
 import KnowledgeService from './services/KnowledgeService'
+import { mcpCatalogService } from './services/McpCatalogService'
 import mcpService from './services/MCPService'
 import MemoryService from './services/memory/MemoryService'
 import { openTraceWindow, setTraceWindowTitle } from './services/NodeTraceService'
@@ -274,17 +275,14 @@ export function registerIpc(mainWindow: BrowserWindow, app: Electron.App) {
     }
   )
 
-  ipcMain.handle(
-    IpcChannel.DeviceLink_UpdateCapabilities,
-    (_event, capabilities: DeviceCapabilities | undefined) => {
-      if (capabilities) {
-        deviceLinkClient.updateCapabilities(capabilities)
-      } else {
-        logger.warn('Device link capabilities update called with empty payload')
-      }
-      return true
+  ipcMain.handle(IpcChannel.DeviceLink_UpdateCapabilities, (_event, capabilities: DeviceCapabilities | undefined) => {
+    if (capabilities) {
+      deviceLinkClient.updateCapabilities(capabilities)
+    } else {
+      logger.warn('Device link capabilities update called with empty payload')
     }
-  )
+    return true
+  })
 
   // theme
   ipcMain.handle(IpcChannel.App_SetTheme, (_, theme: ThemeMode) => {
@@ -672,6 +670,12 @@ export function registerIpc(mainWindow: BrowserWindow, app: Electron.App) {
   ipcMain.handle(IpcChannel.Mcp_CheckConnectivity, mcpService.checkMcpConnectivity)
   ipcMain.handle(IpcChannel.Mcp_AbortTool, mcpService.abortTool)
   ipcMain.handle(IpcChannel.Mcp_GetServerVersion, mcpService.getServerVersion)
+  ipcMain.handle(IpcChannel.McpCatalog_Sync, (event, packageId?: string) => {
+    if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+      throw new Error('Invalid MCP catalog caller')
+    }
+    return mcpCatalogService.sync(packageId)
+  })
   ipcMain.handle(IpcChannel.Mcp_GetSatelliteIP, async () => {
     // 通过IPC向renderer进程请求MCP配置
     return new Promise((resolve) => {

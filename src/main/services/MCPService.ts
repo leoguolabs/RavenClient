@@ -7,7 +7,7 @@ import { createInMemoryMCPServer } from '@main/mcpServers/factory'
 import { makeSureDirExists, removeEnvProxy } from '@main/utils'
 import { buildFunctionCallToolName } from '@main/utils/mcp'
 import { getBinaryName, getBinaryPath } from '@main/utils/process'
-import { TraceMethod, withSpanFunc } from '@mcp-trace/trace-core'
+import { withSpanFunc } from '@mcp-trace/trace-core'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { SSEClientTransport, SSEClientTransportOptions } from '@modelcontextprotocol/sdk/client/sse.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -38,6 +38,7 @@ import DxtService from './DxtService'
 import { CallBackServer } from './mcp/oauth/callback'
 import { McpOAuthClientProvider } from './mcp/oauth/provider'
 import getLoginShellEnvironment from './mcp/shell-env'
+import { mcpCatalogService } from './McpCatalogService'
 import { windowService } from './WindowService'
 
 // Generic type for caching wrapped functions
@@ -103,14 +104,20 @@ class McpService {
   }
 
   private getServerKey(server: MCPServer): string {
-    return JSON.stringify({
-      baseUrl: server.baseUrl,
-      command: server.command,
-      args: Array.isArray(server.args) ? server.args : [],
-      registryUrl: server.registryUrl,
-      env: server.env,
-      id: server.id
-    })
+    return crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          baseUrl: server.baseUrl,
+          command: server.command,
+          args: Array.isArray(server.args) ? server.args : [],
+          registryUrl: server.registryUrl,
+          managedPackageId: server.managedPackageId,
+          env: server.env,
+          id: server.id
+        })
+      )
+      .digest('hex')
   }
 
   async initClient(server: MCPServer): Promise<Client> {
@@ -132,13 +139,13 @@ class McpService {
         // If the ping fails, remove the client from the cache
         // and create a new one
         if (!pingResult) {
-          this.clients.delete(serverKey)
+          await this.closeClient(serverKey)
         } else {
           return existingClient
         }
       } catch (error: any) {
         logger.error(`Error pinging server ${server.name}:`, error?.message)
-        this.clients.delete(serverKey)
+        await this.closeClient(serverKey).catch(() => this.clients.delete(serverKey))
       }
     }
 
@@ -162,6 +169,26 @@ class McpService {
           StdioClientTransport | SSEClientTransport | InMemoryTransport | StreamableHTTPClientTransport
         > => {
           // Create appropriate transport based on configuration
+          if (server.managedPackageId) {
+            const release = await mcpCatalogService.resolve(server.managedPackageId)
+            const transport = new StdioClientTransport({
+              command: release.command,
+              args,
+              cwd: release.dataDirectory,
+              env: {
+                ...server.env,
+                RAVEN_MCP_PROBE: '0',
+                RAVEN_MCP_DATA_DIR: release.dataDirectory,
+                RAVEN_MCP_VERSION: release.version
+              },
+              stderr: 'pipe'
+            })
+            transport.stderr?.on('data', (data: Buffer) =>
+              logger.debug(`Managed MCP stderr for ${server.managedPackageId}`, { text: data.toString() })
+            )
+            return transport
+          }
+
           if (server.type === 'inMemory') {
             logger.debug(`Using in-memory transport for server: ${server.name}`)
             const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
@@ -561,7 +588,6 @@ class McpService {
   private async listToolsImpl(server: MCPServer): Promise<MCPTool[]> {
     logger.debug(`Listing tools for server: ${server.name}`)
     const client = await this.initClient(server)
-    logger.debug(`Client for server: ${server.name}`, client)
     try {
       const { tools } = await client.listTools()
       const serverTools: MCPTool[] = []
@@ -597,7 +623,8 @@ class McpService {
       return result
     }
 
-    return withSpanFunc(`${server.name}.ListTool`, 'MCP', listFunc, [server])
+    // The server profile can contain device and FTP credentials.
+    return withSpanFunc(`${server.name}.ListTool`, 'MCP', () => listFunc(server), [])
   }
 
   /**
@@ -613,7 +640,7 @@ class McpService {
 
     const callToolFunc = async ({ server, name, args }: CallToolArgs) => {
       try {
-        logger.debug(`Calling: ${server.name} ${name} ${JSON.stringify(args)} callId: ${toolCallId}`, server)
+        logger.debug(`Calling MCP tool ${server.name}.${name} callId: ${toolCallId}`)
         if (typeof args === 'string') {
           try {
             args = JSON.parse(args)
@@ -645,7 +672,7 @@ class McpService {
       }
     }
 
-    return await withSpanFunc(`${server.name}.${name}`, `MCP`, callToolFunc, [{ server, name, args }])
+    return await withSpanFunc(`${server.name}.${name}`, 'MCP', () => callToolFunc({ server, name, args }), [])
   }
 
   public async getInstallInfo() {
@@ -708,7 +735,6 @@ class McpService {
   /**
    * Get a specific prompt from an MCP server with caching
    */
-  @TraceMethod({ spanName: 'getPrompt', tag: 'mcp' })
   public async getPrompt(
     _: Electron.IpcMainInvokeEvent,
     { server, name, args }: { server: MCPServer; name: string; args?: Record<string, any> }
@@ -723,7 +749,7 @@ class McpService {
       30 * 60 * 1000, // 30 minutes TTL
       `[MCP] Prompt ${name} from ${server.name}`
     )
-    return await cachedGetPrompt(server, name, args)
+    return await withSpanFunc('getPrompt', 'MCP', () => cachedGetPrompt(server, name, args), [])
   }
 
   /**
@@ -795,7 +821,6 @@ class McpService {
   /**
    * Get a specific resource from an MCP server with caching
    */
-  @TraceMethod({ spanName: 'getResource', tag: 'mcp' })
   public async getResource(
     _: Electron.IpcMainInvokeEvent,
     { server, uri }: { server: MCPServer; uri: string }
@@ -809,7 +834,7 @@ class McpService {
       30 * 60 * 1000, // 30 minutes TTL
       `[MCP] Resource ${uri} from ${server.name}`
     )
-    return await cachedGetResource(server, uri)
+    return await withSpanFunc('getResource', 'MCP', () => cachedGetResource(server, uri), [])
   }
 
   private getLoginShellEnv = memoize(async (): Promise<Record<string, string>> => {

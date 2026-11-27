@@ -1,12 +1,12 @@
 import { nanoid } from '@reduxjs/toolkit'
 import { DraggableList } from '@renderer/components/DraggableList'
-import { EditIcon, RefreshIcon } from '@renderer/components/Icons'
+import { EditIcon } from '@renderer/components/Icons'
 import Scrollbar from '@renderer/components/Scrollbar'
 import { useMCPServers } from '@renderer/hooks/useMCPServers'
 import { MCPServer } from '@renderer/types'
 import { formatMcpError } from '@renderer/utils/error'
 import { Button, Dropdown, Empty } from 'antd'
-import { Plus } from 'lucide-react'
+import { Plus, Store } from 'lucide-react'
 import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
@@ -17,9 +17,7 @@ import AddMcpServerModal from './AddMcpServerModal'
 import BuiltinMCPServerList from './BuiltinMCPServerList'
 import EditMcpJsonPopup from './EditMcpJsonPopup'
 import InstallNpxUv from './InstallNpxUv'
-import McpMarketList from './McpMarketList'
 import McpServerCard from './McpServerCard'
-import SyncServersPopup from './SyncServersPopup'
 
 const McpServersList: FC = () => {
   const { mcpServers, addMCPServer, deleteMCPServer, updateMcpServers, updateMCPServer } = useMCPServers()
@@ -112,10 +110,6 @@ const McpServersList: FC = () => {
     [t]
   )
 
-  const onSyncServers = useCallback(() => {
-    SyncServersPopup.show(mcpServers)
-  }, [mcpServers])
-
   const handleAddServerSuccess = useCallback(
     async (server: MCPServer) => {
       addMCPServer(server)
@@ -205,8 +199,8 @@ const McpServersList: FC = () => {
               {t('settings.mcp.addServer.label')}
             </Button>
           </Dropdown>
-          <Button icon={<RefreshIcon size={16} />} type="default" onClick={onSyncServers} shape="round">
-            {t('settings.mcp.sync.title', 'Sync Servers')}
+          <Button icon={<Store size={16} />} type="default" onClick={() => navigate('/mcp-store')} shape="round">
+            {t('settings.mcp.catalog.title')}
           </Button>
         </ButtonGroup>
       </ListHeader>
@@ -232,7 +226,7 @@ const McpServersList: FC = () => {
               version={serverVersions[server.id]}
               isLoading={loadingServerIds.has(server.id)}
               onToggle={(active) => handleToggleActive(server, active)}
-              onDelete={() => onDeleteMcpServer(server)}
+              onDelete={server.managedPackageId ? undefined : () => onDeleteMcpServer(server)}
               onEdit={() => navigate(`/settings/mcp/settings/${encodeURIComponent(server.id)}`)}
               onOpenUrl={(url) => window.open(url, '_blank')}
             />
@@ -240,7 +234,6 @@ const McpServersList: FC = () => {
         )}
       </DraggableList>
 
-      <McpMarketList />
       <BuiltinMCPServerList />
 
       <AddMcpServerModal

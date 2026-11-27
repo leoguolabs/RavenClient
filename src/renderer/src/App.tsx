@@ -17,6 +17,7 @@ import TopViewContainer from './components/TopView'
 import { CHATERM_TERMINAL_ENABLED } from './config/terminalFlags'
 import AntdProvider from './context/AntdProvider'
 import { CodeStyleProvider } from './context/CodeStyleProvider'
+import { McpCatalogProvider } from './context/McpCatalogContext'
 import { NotificationProvider } from './context/NotificationProvider'
 import { RavenAccountProvider } from './context/RavenAccountContext'
 import StyleSheetManager from './context/StyleSheetManager'
@@ -27,6 +28,7 @@ import FilesPage from './pages/files/FilesPage'
 import HomePage from './pages/home/HomePage'
 import KnowledgePage from './pages/knowledge/KnowledgePage'
 import PackagerPage from './pages/Packager/Packager'
+import McpCatalogPage from './pages/settings/MCPSettings/McpCatalogPage'
 import SettingsPage from './pages/settings/SettingsPage'
 import TerminalPage from './pages/terminal/TerminalPage'
 
@@ -64,26 +66,29 @@ function App(): React.ReactElement {
                 <PersistGate loading={null} persistor={persistor}>
                   <RavenAccountProvider>
                     <RavenAccountGate>
-                      <AppInitializer />
-                      <TopViewContainer>
-                        <HashRouter>
-                          <NavigationHandler />
-                          <Sidebar />
-                          <React.Suspense fallback={<div>Loading...</div>}>
-                            <Routes>
-                              <Route path="/" element={<HomePage />} />
-                              <Route path="/agents" element={<AgentsPage />} />
-                              <Route path="/files" element={<FilesPage />} />
-                              <Route path="/knowledge" element={<KnowledgePage />} />
-                              <Route path="/packager/*" element={<PackagerPage />} />
-                              <Route path="/settings/*" element={<SettingsPage />} />
-                              <Route path="/terminal" element={CHATERM_TERMINAL_ENABLED ? null : <TerminalPage />} />
-                            </Routes>
-                          </React.Suspense>
-                          {/* Keep the webview and its sessions alive when navigating away. */}
-                          {CHATERM_TERMINAL_ENABLED && <ChatermWebviewHost fallback={<TerminalPage />} />}
-                        </HashRouter>
-                      </TopViewContainer>
+                      <McpCatalogProvider>
+                        <AppInitializer />
+                        <TopViewContainer>
+                          <HashRouter>
+                            <NavigationHandler />
+                            <Sidebar />
+                            <React.Suspense fallback={<div>Loading...</div>}>
+                              <Routes>
+                                <Route path="/" element={<HomePage />} />
+                                <Route path="/agents" element={<AgentsPage />} />
+                                <Route path="/files" element={<FilesPage />} />
+                                <Route path="/knowledge" element={<KnowledgePage />} />
+                                <Route path="/packager/*" element={<PackagerPage />} />
+                                <Route path="/settings/*" element={<SettingsPage />} />
+                                <Route path="/mcp-store" element={<McpCatalogPage />} />
+                                <Route path="/terminal" element={CHATERM_TERMINAL_ENABLED ? null : <TerminalPage />} />
+                              </Routes>
+                            </React.Suspense>
+                            {/* Keep the webview and its sessions alive when navigating away. */}
+                            {CHATERM_TERMINAL_ENABLED && <ChatermWebviewHost fallback={<TerminalPage />} />}
+                          </HashRouter>
+                        </TopViewContainer>
+                      </McpCatalogProvider>
                     </RavenAccountGate>
                   </RavenAccountProvider>
                 </PersistGate>
