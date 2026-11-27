@@ -9,8 +9,10 @@ Use Python 3.11 or newer on the operating system and architecture that will run 
 ```sh
 python -m pip install -r requirements_desktop.txt pytest pytest-asyncio
 python -m pytest -q test_desktop_mcp_e2e.py
-python build_desktop_bundle.py --version 1.0.2 --output lx10-desktop-1.0.2.zip
+python build_desktop_bundle.py --version 1.0.3 --output lx10-desktop-1.0.3.zip
 ```
+
+`yarn dev` and the desktop packaging hook stage the native ZIP automatically. Native builds use `RAVEN_LX10_BUILD_PYTHON` or system Python with the requirements above, and can use `uv` to provision the build environment. For cross-packaging, place trusted native ZIPs of the bundled version in `RAVEN_LX10_BUNDLE_DIR` under names such as `darwin-x64.zip`. Each installer includes its own target. RavenClient verifies the embedded archive and extracts the executable into its local cache on first use, including before sign-in.
 
 Set `LX10_MCP_E2E_EXECUTABLE` to the extracted `server` or `server.exe` to exercise the native release with the same test. The test uses loopback UDP, FTP, TCP, and SSH/SFTP fixtures.
 

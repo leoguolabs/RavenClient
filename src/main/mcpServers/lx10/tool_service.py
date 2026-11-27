@@ -328,14 +328,16 @@ class Lx10ToolService:
     async def _tool_satellite_health_check(self, arguments: Dict[str, Any]) -> List[TextContent]:
         """Perform satellite communication health check"""
         try:
-            target_ip = arguments.get('target_ip', '::1')
-            target_port = arguments.get('target_port', 10030)
-
+            host, port = runtime_settings.udp_target(
+                ftp_result_query.UDP_SEND_PORT, "SMU", arguments.get("target_ip"), arguments.get("target_port")
+            )
+            response = await asyncio.to_thread(
+                ftp_result_query.send_ftp_result_query_mcp, target_ip=host, target_port=port
+            )
+            reachable = response["data"]["response_received"]
             health_status = {
-                'connectivity': {'status': 'unknown', 'message': 'Basic connectivity check'},
-                'target_ip': target_ip,
-                'target_port': target_port,
-                'timestamp': time.time()
+                "connectivity": {"status": "reachable" if reachable else "unreachable", "message": response["message"]},
+                "target_ip": host, "target_port": port, "timestamp": time.time()
             }
 
             return [TextContent(type="text", text=json.dumps(health_status, indent=2))]
@@ -2769,8 +2771,8 @@ print(parsed['status'])"""
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "target_ip": {"type": "string", "description": "目标IP地址", "default": "127.0.0.1"},
-                        "target_port": {"type": "integer", "description": "目标端口号", "default": 10030}
+                        "target_ip": {"type": "string", "description": "目标IP地址，默认使用 SMU 配置"},
+                        "target_port": {"type": "integer", "description": "目标端口号，默认使用 SMU 配置", "minimum": 1, "maximum": 65535}
                     }
                 }
             ),

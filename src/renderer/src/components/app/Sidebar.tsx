@@ -24,7 +24,6 @@ import {
   Package,
   Settings,
   Sparkle,
-  Store,
   Sun,
   TerminalSquare,
   User
@@ -114,16 +113,11 @@ const Sidebar: FC = () => {
         menu={{
           items: [
             { key: 'account', label: userName, icon: <User size={14} />, disabled: true },
-            { key: 'mcp-store', label: t('settings.mcp.catalog.title'), icon: <Store size={14} /> },
             { type: 'divider' },
             { key: 'logout', label: t('agents.aiservice.auth.logout'), icon: <LogOut size={14} />, danger: true }
           ],
           onClick: ({ key }) => {
             if (key === 'logout') void logout()
-            if (key === 'mcp-store') {
-              hideMinappPopup()
-              void to('/mcp-store')
-            }
           }
         }}>
         <AccountButton type="button" aria-label={userName} title={userName} data-testid="raven-account-menu">

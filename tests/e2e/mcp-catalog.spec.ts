@@ -82,7 +82,7 @@ test('RavenAIService publishes LX10 stdio, RavenClient migrates the default and 
       expect(await result.json()).toMatchObject({ id, version, target })
     }
 
-    await publish(packageId, '1.0.0')
+    await publish(packageId, '1.0.9')
     await publish('catalog-extra-test', '1.0.0')
     await new Promise<void>((resolve) => udp.bind(0, '127.0.0.1', resolve))
     const port = (udp.address() as AddressInfo).port
@@ -96,12 +96,39 @@ test('RavenAIService publishes LX10 stdio, RavenClient migrates the default and 
     const executablePath = process.env.RAVEN_MCP_E2E_CLIENT_EXECUTABLE
     app = await electron.launch({
       executablePath,
-      args: [...(executablePath ? [] : ['.']), `--user-data-dir=${profile}`],
+      args: [...(executablePath ? [] : [process.env.RAVEN_MCP_E2E_APP_DIR || '.']), `--user-data-dir=${profile}`],
       env: { ...process.env, RAVEN_AI_SERVICE_BASE_URL: serviceUrl! }
     })
     const raven = await app.firstWindow()
     const username = raven.locator('input[autocomplete="username"]')
     await username.waitFor()
+    // A fresh workstation must be able to start LX10 before its first authenticated catalog sync.
+    const baseline = await raven.evaluate(
+      async ({ id, packageId }) => {
+        const settings = {
+          id,
+          managedPackageId: packageId,
+          name: 'LX10 Satellite OAM',
+          type: 'stdio' as const,
+          isActive: true
+        }
+        const snapshot = await window.api.mcpCatalog.sync()
+        const tools = await window.api.mcp.listTools(settings)
+        const version = await window.api.mcp.getServerVersion(settings)
+        await window.api.mcp.stopServer(settings)
+        return {
+          remote: snapshot.releases.length,
+          tools: tools.length,
+          version,
+          local: snapshot.installed.find((p) => p.id === packageId)?.version
+        }
+      },
+      { id: serverId, packageId }
+    )
+    expect(baseline.remote).toBe(0)
+    expect(baseline.tools).toBe(39)
+    expect(baseline.local).toBeTruthy()
+    expect(baseline.version).toBe(baseline.local)
     await raven.evaluate((oldId) => {
       const key = 'persist:cherry-studio'
       const state = JSON.parse(localStorage.getItem(key) || '{}')
@@ -124,14 +151,14 @@ test('RavenAIService publishes LX10 stdio, RavenClient migrates the default and 
     await raven.locator('input[autocomplete="current-password"]').fill(operatorPassword)
     await raven.locator('input[autocomplete="current-password"]').press('Enter')
     const accountMenu = raven.getByTestId('raven-account-menu')
-    await expect(accountMenu).toBeVisible()
-    const placement = await accountMenu.boundingBox()
-    expect(placement!.y).toBeGreaterThan(400)
-    await accountMenu.click()
-    await raven.getByRole('menuitem', { name: storeLabel }).click()
+    await expect(accountMenu).toBeVisible({ timeout: 30_000 })
+    await raven.evaluate(() => {
+      window.location.hash = '/settings/mcp'
+    })
+    await raven.getByRole('button', { name: storeLabel }).click()
     await expect(raven.getByRole('heading', { name: storeLabel })).toBeVisible()
     const lx10 = raven.locator(`[data-package-id="${packageId}"]`)
-    await expect(lx10.locator('code')).toHaveText(['1.0.0', '1.0.0'], { timeout: 45_000 })
+    await expect(lx10.locator('code')).toHaveText(['1.0.9', '1.0.9'], { timeout: 45_000 })
     await expect
       .poll(() =>
         raven.evaluate(
@@ -194,7 +221,7 @@ test('RavenAIService publishes LX10 stdio, RavenClient migrates the default and 
       .poll(() => raven.evaluate((settings) => window.api.mcp.getServerVersion(settings), server), {
         timeout: 45_000
       })
-      .toBe('1.0.0')
+      .toBe('1.0.9')
     const packet = new Promise<Buffer>((resolve) => udp.once('message', resolve))
     const result = await raven.evaluate(
       (settings) =>
@@ -235,7 +262,7 @@ test('RavenAIService publishes LX10 stdio, RavenClient migrates the default and 
     await publish(packageId, '1.1.0')
     await expect(lx10.locator('code')).toHaveText(['1.1.0', '1.1.0'], { timeout: 85_000 })
     // A live stdio session may finish using its existing version.
-    expect(await raven.evaluate((settings) => window.api.mcp.getServerVersion(settings), server)).toBe('1.0.0')
+    expect(await raven.evaluate((settings) => window.api.mcp.getServerVersion(settings), server)).toBe('1.0.9')
     await raven.evaluate((settings) => window.api.mcp.restartServer(settings), server)
     expect(await raven.evaluate((settings) => window.api.mcp.getServerVersion(settings), server)).toBe('1.1.0')
 

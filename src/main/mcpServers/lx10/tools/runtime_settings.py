@@ -30,15 +30,23 @@ def port_setting(name: str, default: int) -> int:
     return value
 
 
+def udp_target(default_port: int, channel: str, target_ip: str | None = None, target_port: int | None = None):
+    host = target_ip or os.environ.get(f"RAVEN_LX10_{channel}_IP") or device_ip(DEFAULT_UDP_TARGET_IP)
+    port = target_port if target_port is not None else port_setting(f"RAVEN_LX10_{channel}_PORT", default_port)
+    if not 1 <= port <= 65535:
+        raise ValueError("The UDP destination port must be from 1 to 65535")
+    return host, port
+
+
 def open_udp(
     default_port: int,
     *,
     channel: str = "SMU",
     target_ip: str | None = None,
     reply_port: int | None = None,
+    target_port: int | None = None,
 ) -> tuple[socket.socket, tuple]:
-    target_ip = target_ip or os.environ.get(f"RAVEN_LX10_{channel}_IP") or device_ip(DEFAULT_UDP_TARGET_IP)
-    target_port = port_setting(f"RAVEN_LX10_{channel}_PORT", default_port)
+    target_ip, target_port = udp_target(default_port, channel, target_ip, target_port)
     source_ip = os.environ.get(f"RAVEN_LX10_{channel}_SOURCE_IP") or os.environ.get("RAVEN_LX10_SOURCE_IP")
     family, _, _, _, target_address = socket.getaddrinfo(target_ip, target_port, type=socket.SOCK_DGRAM)[0]
 

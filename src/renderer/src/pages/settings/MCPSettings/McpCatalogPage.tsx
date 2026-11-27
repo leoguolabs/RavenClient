@@ -22,6 +22,7 @@ const McpCatalogPage: FC = () => {
   const { snapshot, sync, syncing } = useMcpCatalog()
   const navigate = useNavigate()
   const installedById = new Map(snapshot.installed.map((entry) => [entry.id, entry]))
+  const publishedIds = new Set(snapshot.releases.map((entry) => entry.id))
   const items = new Map(snapshot.installed.map((entry) => [entry.id, entry]))
   snapshot.releases.forEach((entry) => items.set(entry.id, entry))
 
@@ -59,9 +60,11 @@ const McpCatalogPage: FC = () => {
                     <h2>{release.name}</h2>
                     {release.description && <p>{release.description}</p>}
                     <Versions>
-                      <span>
-                        {t('settings.mcp.catalog.publishedVersion')} <code>{release.version}</code>
-                      </span>
+                      {publishedIds.has(release.id) && (
+                        <span>
+                          {t('settings.mcp.catalog.publishedVersion')} <code>{release.version}</code>
+                        </span>
+                      )}
                       {installed && (
                         <span>
                           {t('settings.mcp.catalog.localVersion')} <code>{installed.version}</code>

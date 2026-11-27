@@ -39,10 +39,16 @@ jobs:
           echo "Running in repository: ${{ github.repository }}"
           echo "Should run: ${{ github.repository == 'CherryHQ/cherry-studio' }}"
 
-  nightly-build:
+  lx10-native:
     needs: check-repository
     if: needs.check-repository.outputs.should_run == 'true'
+    uses: ./.github/workflows/lx10-native.yml
+
+  nightly-build:
+    needs: lx10-native
     runs-on: ${{ matrix.os }}
+    env:
+      RAVEN_LX10_BUNDLE_DIR: ${{ github.workspace }}/local/lx10-distribution
 
     strategy:
       matrix:
@@ -84,6 +90,12 @@ jobs:
 
       - name: Install Dependencies
         run: yarn install
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lx10-${{ runner.os }}-*
+          path: local/lx10-distribution
+          merge-multiple: true
 
       - name: Generate date tag
         id: date

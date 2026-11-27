@@ -332,7 +332,9 @@ async def exercise_tools(session, smu, m3, ftp_port, config_file, version_file, 
     for _ in results:
         assert (await smu.packet())[1] == smu.expected_reply_port
 
-    await invoke("satellite_health_check", target_ip=LOOPBACK)
+    health = await invoke("satellite_health_check", target_ip=LOOPBACK)
+    assert health["connectivity"]["status"] == "reachable"
+    assert (await smu.packet())[1] == smu.expected_reply_port
     await invoke("get_simulation_defaults", random_string="test")
     await invoke("update_simulation_defaults", auto_start_tasks={"navigation_default": {"parameters": {"interval": 0.1}}})
     await invoke("start_background_task", task_id="navigation_default")

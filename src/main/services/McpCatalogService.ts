@@ -1,6 +1,6 @@
 import { createHash, verify } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
-import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -40,6 +40,8 @@ function executableName(release: McpCatalogRelease) {
   return release.target.startsWith('win32-') ? 'server.exe' : 'server'
 }
 
+type LocalPackage = { release: McpCatalogRelease; command: string }
+
 export class McpCatalogService {
   private queue: Promise<unknown> = Promise.resolve()
 
@@ -75,18 +77,84 @@ export class McpCatalogService {
     return path.join(root, 'releases', release.id, release.version, release.sha256)
   }
 
+  private async activateDirectory(unpacked: string, destination: string, release: McpCatalogRelease) {
+    const command = path.join(destination, executableName(release))
+    await mkdir(path.dirname(destination), { recursive: true })
+    try {
+      await rename(unpacked, destination)
+    } catch (error) {
+      if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code || '')) throw error
+      await access(command)
+    }
+    return command
+  }
+
+  private async bundledCommand(root: string, bundled: string, release: McpCatalogRelease) {
+    const destination = this.packageDirectory(root, release)
+    const command = path.join(destination, executableName(release))
+    try {
+      await access(command)
+      return command
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+
+    // Keep the native ZIP intact in app resources so macOS signing preserves its embedded Python libraries.
+    const archive = path.join(bundled, 'bundle.zip')
+    if ((await stat(archive)).size !== release.size) throw new CatalogError('archive')
+    const digest = createHash('sha256')
+    for await (const chunk of createReadStream(archive)) digest.update(chunk)
+    if (digest.digest('hex') !== release.sha256) throw new CatalogError('archive')
+
+    await mkdir(root, { recursive: true })
+    const staging = await mkdtemp(path.join(root, '.bundled-'))
+    try {
+      await this.extract(archive, staging, release)
+      return await this.activateDirectory(staging, destination, release)
+    } finally {
+      await rm(staging, { recursive: true, force: true })
+    }
+  }
+
+  private async localPackages(root: string) {
+    const packages = new Map<string, LocalPackage>()
+    for (const release of await this.readInstalled(root)) {
+      if (release.target !== currentTarget) continue
+      const command = path.join(this.packageDirectory(root, release), executableName(release))
+      try {
+        await access(command)
+        packages.set(release.id, { release, command })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
+
+    const bundled = app.isPackaged
+      ? path.join(process.resourcesPath, 'lx10')
+      : path.join(app.getAppPath(), 'local', 'lx10', currentTarget)
+    try {
+      const release = mcpReleaseSchema.parse(JSON.parse(await readFile(path.join(bundled, 'release.json'), 'utf-8')))
+      if (release.id !== LX10_PACKAGE_ID || release.target !== currentTarget)
+        throw new Error('Invalid bundled LX10 release')
+      const installed = packages.get(LX10_PACKAGE_ID)
+      if (!installed || compareMcpVersions(release.version, installed.release.version) > 0) {
+        const command = await this.bundledCommand(root, bundled, release)
+        packages.set(release.id, { release, command })
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    return packages
+  }
+
   async resolve(packageId: string) {
     mcpPackageId.parse(packageId)
     const { root } = this.getConnection()
-    const release = (await this.readInstalled(root)).find(
-      (entry) => entry.id === packageId && entry.target === currentTarget
-    )
-    if (!release) throw new Error('The managed MCP package has not been installed')
-    const command = path.join(this.packageDirectory(root, release), executableName(release))
+    const local = (await this.localPackages(root)).get(packageId)
+    if (!local) throw new Error('The managed MCP package has not been installed')
     const dataDirectory = path.join(root, 'data', packageId)
-    await access(command)
     await mkdir(dataDirectory, { recursive: true })
-    return { command, dataDirectory, version: release.version }
+    return { command: local.command, dataDirectory, version: local.release.version }
   }
 
   sync(packageId?: string): Promise<McpCatalogSnapshot> {
@@ -98,7 +166,8 @@ export class McpCatalogService {
   private async syncCatalog(packageId?: string): Promise<McpCatalogSnapshot> {
     if (packageId !== undefined) mcpPackageId.parse(packageId)
     const connection = this.getConnection()
-    const installed = await this.readInstalled(connection.root)
+    const installedById = await this.localPackages(connection.root)
+    const installed = [...installedById.values()].map(({ release }) => release)
     const snapshot: McpCatalogSnapshot = { releases: [], installed, errors: {} }
     if (!connection.token) return snapshot
 
@@ -118,14 +187,13 @@ export class McpCatalogService {
       return { ...snapshot, error: 'service' }
     }
 
-    const installedById = new Map(installed.map((release) => [release.id, release]))
-    if (packageId && !snapshot.releases.some((entry) => entry.id === packageId))
+    if (packageId && !installedById.has(packageId) && !snapshot.releases.some((entry) => entry.id === packageId))
       snapshot.errors[packageId] = 'unavailable'
 
     for (const release of snapshot.releases) {
       const current = installedById.get(release.id)
       if (!current && release.id !== LX10_PACKAGE_ID && release.id !== packageId) continue
-      if (current && compareMcpVersions(release.version, current.version) <= 0) continue
+      if (current && compareMcpVersions(release.version, current.release.version) <= 0) continue
       try {
         await this.verifyPublication(connection.baseUrl, release)
         await this.install(connection, release, endpoint, headers, installedById)
@@ -134,7 +202,7 @@ export class McpCatalogService {
         logger.warn(`MCP package ${release.id} ${release.version} could not be installed`, error as Error)
       }
     }
-    snapshot.installed = [...installedById.values()]
+    snapshot.installed = [...installedById.values()].map(({ release }) => release)
     return snapshot
   }
 
@@ -160,7 +228,7 @@ export class McpCatalogService {
     release: McpCatalogRelease,
     endpoint: string,
     headers: Record<string, string>,
-    installed: Map<string, McpCatalogRelease>
+    installed: Map<string, LocalPackage>
   ) {
     await mkdir(connection.root, { recursive: true })
     const staging = await mkdtemp(path.join(connection.root, '.staging-'))
@@ -183,20 +251,17 @@ export class McpCatalogService {
         throw new CatalogError('service')
       }
 
-      const destination = this.packageDirectory(connection.root, release)
-      await mkdir(path.dirname(destination), { recursive: true })
-      try {
-        await rename(unpacked, destination)
-      } catch (error) {
-        if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code || '')) throw error
-        await access(path.join(destination, executableName(release)))
-      }
+      const executable = await this.activateDirectory(
+        unpacked,
+        this.packageDirectory(connection.root, release),
+        release
+      )
 
-      const next = [...installed.values()].filter((entry) => entry.id !== release.id)
+      const next = (await this.readInstalled(connection.root)).filter((entry) => entry.id !== release.id)
       const state = path.join(staging, 'installed.json')
       await writeFile(state, JSON.stringify([...next, release]), { mode: 0o600 })
       await rename(state, path.join(connection.root, 'installed.json'))
-      installed.set(release.id, release)
+      installed.set(release.id, { release, command: executable })
     } finally {
       await rm(staging, { recursive: true, force: true }).catch((error) =>
         logger.warn('MCP staging cleanup failed', error)

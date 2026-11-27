@@ -1,10 +1,17 @@
 const { Arch } = require('electron-builder')
 const fs = require('fs')
 const path = require('path')
+const { prepareLx10 } = require('./prepare-lx10')
 
 exports.default = async function (context) {
   const platform = context.packager.platform.name
   const arch = context.arch
+  const lx10 = prepareLx10(`${context.electronPlatformName}-${Arch[arch]}`)
+  const bundled = path.join(context.packager.getResourcesDir(context.appOutDir), 'lx10')
+  fs.mkdirSync(bundled, { recursive: true })
+  for (const name of ['release.json', 'bundle.zip']) {
+    fs.copyFileSync(path.join(lx10, name), path.join(bundled, name))
+  }
 
   if (platform === 'mac') {
     const node_modules_path = path.join(

@@ -15,8 +15,14 @@ permissions:
   contents: write
 
 jobs:
+  lx10-native:
+    uses: ./.github/workflows/lx10-native.yml
+
   release:
+    needs: lx10-native
     runs-on: ${{ matrix.os }}
+    env:
+      RAVEN_LX10_BUNDLE_DIR: ${{ github.workspace }}/local/lx10-distribution
 
     strategy:
       matrix:
@@ -75,6 +81,12 @@ jobs:
 
       - name: Install Dependencies
         run: yarn install
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lx10-${{ runner.os }}-*
+          path: local/lx10-distribution
+          merge-multiple: true
 
       - name: Build Linux
         if: matrix.os == 'ubuntu-latest'

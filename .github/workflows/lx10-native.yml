@@ -1,0 +1,41 @@
+name: Build native LX10 packages
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: darwin-arm64, python: '3.11' }
+          - { os: macos-15-intel, target: darwin-x64, python: '3.11' }
+          - { os: ubuntu-22.04, target: linux-x64, python: '3.11' }
+          - { os: ubuntu-22.04-arm, target: linux-arm64, python: '3.11' }
+          - { os: windows-latest, target: win32-x64, python: '3.11' }
+          - { os: windows-11-arm, target: win32-arm64, python: '3.13' }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build target ZIP
+        shell: bash
+        working-directory: src/main/mcpServers/lx10
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python -m pip install -r requirements_desktop.txt
+          python build_desktop_bundle.py --prepare-builtin staged --target "$TARGET"
+          mv staged/bundle.zip "$TARGET.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lx10-${{ runner.os }}-${{ matrix.target }}
+          path: src/main/mcpServers/lx10/${{ matrix.target }}.zip
+          compression-level: 0
+          retention-days: 1

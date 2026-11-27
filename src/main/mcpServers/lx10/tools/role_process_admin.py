@@ -187,6 +187,12 @@ class SSHSession:
             "stderr": _truncate(stderr_data),
         }
 
+    def exec_checked(self, command: str) -> SSHCommandResult:
+        result = self.exec_command(command)
+        if result["exit_code"] != 0:
+            raise RuntimeError(result["stderr"] or f"Board command exited with status {result['exit_code']}")
+        return result
+
     def read_file(self, remote_path: str) -> str:
         if not self.client:
             raise RuntimeError("SSH connection not established")
@@ -290,13 +296,18 @@ class RoleProcessAdmin:
         results = []
         for process in server_cfg.processes:
             pattern = shlex.quote(process.name)
-            command = (
-                f"if pgrep -x {pattern} >/dev/null 2>&1; then "
-                f"pkill -TERM -x {pattern} && echo 'terminated {process.name}'; "
-                f"else echo '{process.name} not running'; "
-                f"fi"
-            )
-            cmd_result = session.exec_command(command)
+            command = f"""
+                if ! pgrep -x {pattern} >/dev/null; then exit 0; fi
+                pkill -TERM -x {pattern} || {{ ! pgrep -x {pattern} >/dev/null || exit 1; }}
+                checks=0
+                while pgrep -x {pattern} >/dev/null; do
+                    if [ "$checks" -ge 50 ]; then echo 'Timed out waiting for {process.name} to exit' >&2; exit 1; fi
+                    sleep 0.2
+                    checks=$((checks + 1))
+                done
+                echo 'terminated {process.name}'
+            """
+            cmd_result = session.exec_checked(command)
             self.logger.info(
                 "role_process_admin: kill %s exit=%s stdout=%s stderr=%s",
                 process.name,
@@ -357,17 +368,18 @@ class RoleProcessAdmin:
             log_path = shlex.quote(process.log_path)
             cpu_binding = shlex.quote(str(process.cpu_core))
             log_dir = os.path.dirname(process.log_path)
-            mkdir_prefix = f"mkdir -p {shlex.quote(log_dir)} && " if log_dir else ""
-
-            command = (
-                f"{mkdir_prefix}"
-                f"if [ ! -f {binary} ]; then "
-                f"echo 'binary missing: {full_binary_path}' >&2; exit 1; "
-                f"fi; "
-                f"chmod +x {binary} >/dev/null 2>&1 || true; "
-                f"taskset -c {cpu_binding} nohup {binary} >> {log_path} 2>&1 & echo $!"
-            )
-            cmd_result = session.exec_command(command)
+            pattern = shlex.quote(process.name)
+            command = f"""
+                if pgrep -x {pattern}; then exit 0; fi
+                if [ ! -f {binary} ]; then echo 'Missing board executable' >&2; exit 1; fi
+                mkdir -p {shlex.quote(log_dir or ".")} && chmod +x {binary} || exit 1
+                nohup taskset -c {cpu_binding} {binary} </dev/null >>{log_path} 2>&1 &
+                pid=$!
+                sleep 1
+                if ! kill -0 "$pid" 2>/dev/null; then echo 'Board process exited during startup' >&2; exit 1; fi
+                echo "$pid"
+            """
+            cmd_result = session.exec_checked(command)
             self.logger.info(
                 "role_process_admin: start %s binary=%s exit=%s stdout=%s stderr=%s",
                 process.name,

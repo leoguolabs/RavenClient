@@ -140,7 +140,7 @@ def parse_response_message(data):
 
     return response
 
-def send_ftp_result_query(timeout=5.0, verbose=True):
+def send_ftp_result_query(timeout=5.0, verbose=True, *, target_ip=None, target_port=None):
     """
     Send FTP file transfer result query and receive response
 
@@ -157,7 +157,7 @@ def send_ftp_result_query(timeout=5.0, verbose=True):
 
     receive_port = port_setting("RAVEN_LX10_SMU_REPLY_PORT", UDP_RECEIVE_PORT)
     try:
-        udp_socket, target_address = open_udp(UDP_SEND_PORT, reply_port=receive_port)
+        udp_socket, target_address = open_udp(UDP_SEND_PORT, target_ip=target_ip, target_port=target_port, reply_port=receive_port)
     except OSError as error:
         if desktop():
             return False, {
@@ -167,7 +167,7 @@ def send_ftp_result_query(timeout=5.0, verbose=True):
                 "query_sent": False,
                 "response_received": False,
             }
-        udp_socket, target_address = open_udp(UDP_SEND_PORT, reply_port=0)
+        udp_socket, target_address = open_udp(UDP_SEND_PORT, target_ip=target_ip, target_port=target_port, reply_port=0)
 
     udp_socket.settimeout(timeout)
     try:
@@ -241,7 +241,7 @@ def send_ftp_result_query(timeout=5.0, verbose=True):
     finally:
         udp_socket.close()
 
-def send_ftp_result_query_mcp(timeout=5.0, verbose=False):
+def send_ftp_result_query_mcp(timeout=5.0, verbose=False, *, target_ip=None, target_port=None):
     """
     Send FTP file transfer result query and return MCP format result
 
@@ -253,7 +253,7 @@ def send_ftp_result_query_mcp(timeout=5.0, verbose=False):
         Dict[str, Any]: MCP format result
     """
     with _QUERY_LOCK:
-        success, result_data = send_ftp_result_query(timeout, verbose)
+        success, result_data = send_ftp_result_query(timeout, verbose, target_ip=target_ip, target_port=target_port)
 
     if success:
         # Successfully received response
