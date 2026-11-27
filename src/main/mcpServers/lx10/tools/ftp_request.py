@@ -10,7 +10,6 @@ else:
 
 # Define constants
 UDP_PORT = 10030
-LOCAL_IPV4_ADDRESS = '172.77.245.111'  # Please change this IP address according to your environment.
 INTERFACE_INDEX = 0  # You may need to set this value depending on your system configuration
 MESSAGE_HEADER = b'\xeb\x90'
 VERSION = 0b000  # 3 bits
@@ -133,7 +132,7 @@ def send_ftp_request(file_type=FILE_TYPE_FIRMWARE,
         file_full_path=file_full_path
     )
 
-    udp_socket, target_address = open_udp(LOCAL_IPV4_ADDRESS, UDP_PORT)
+    udp_socket, target_address = open_udp(UDP_PORT)
 
     try:
         message = create_message(packet)

@@ -111,8 +111,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--target-ip",
-        default=plm_test.LOCAL_IPV4_ADDRESS,
-        help=f"OAM board IPv4 address (default: {plm_test.LOCAL_IPV4_ADDRESS})",
+        help="OAM board IPv4 address. Uses the workstation UDP settings by default.",
     )
     args = parser.parse_args()
 

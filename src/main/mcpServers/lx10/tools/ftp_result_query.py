@@ -17,7 +17,6 @@ else:
 UDP_SEND_PORT = 10030     # Send port
 UDP_RECEIVE_PORT = 10031  # Receive port
 _QUERY_LOCK = threading.Lock()
-LOCAL_IPV4_ADDRESS = '172.77.245.111'  # Please change this IP address according to your environment.
 INTERFACE_INDEX = 0  # You may need to set this value depending on your system configuration
 MESSAGE_HEADER = b'\xeb\x90'
 VERSION = 0b000  # 3 bits
@@ -158,7 +157,7 @@ def send_ftp_result_query(timeout=5.0, verbose=True):
 
     receive_port = port_setting("RAVEN_LX10_SMU_REPLY_PORT", UDP_RECEIVE_PORT)
     try:
-        udp_socket, target_address = open_udp(LOCAL_IPV4_ADDRESS, UDP_SEND_PORT, reply_port=receive_port)
+        udp_socket, target_address = open_udp(UDP_SEND_PORT, reply_port=receive_port)
     except OSError as error:
         if desktop():
             return False, {
@@ -168,7 +167,7 @@ def send_ftp_result_query(timeout=5.0, verbose=True):
                 "query_sent": False,
                 "response_received": False,
             }
-        udp_socket, target_address = open_udp(LOCAL_IPV4_ADDRESS, UDP_SEND_PORT, reply_port=0)
+        udp_socket, target_address = open_udp(UDP_SEND_PORT, reply_port=0)
 
     udp_socket.settimeout(timeout)
     try:

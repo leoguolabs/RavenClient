@@ -11,7 +11,6 @@ else:
 
 # Constants
 UDP_PORT = 10030
-LOCAL_IPV4_ADDRESS = '172.77.245.111'  # Change as needed
 INTERFACE_INDEX = 0
 COMMAND_CODE = 0x0811
 
@@ -89,7 +88,7 @@ def send_file_recollection_request(file_name, verbose=True):
             print(f"CRC position (bytes): {len(message) - 2}-{len(message) - 1}")
 
         # Send UDP message
-        udp_socket, target_address = open_udp(LOCAL_IPV4_ADDRESS, UDP_PORT)
+        udp_socket, target_address = open_udp(UDP_PORT)
 
         udp_socket.sendto(message, target_address)
         if verbose:

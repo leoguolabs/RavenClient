@@ -10,7 +10,6 @@ else:
 
 # Define constants
 UDP_PORT = 10030
-LOCAL_IPV4_ADDRESS = '172.77.245.111'  # Please change this IP address according to your environment.
 INTERFACE_INDEX = 0  # You may need to set this value depending on your system configuration
 MESSAGE_HEADER = b'\xeb\x90'
 VERSION = 0b000  # 3 bits
@@ -119,7 +118,7 @@ def send_satellite_quaternion(command_code=COMMAND_CODE, time_subseconds=0x1234,
         continuous_send: Whether to send continuously / 是否连续发送
         interval: Send interval in seconds / 发送间隔 (秒)
     """
-    udp_socket, target_address = open_udp(LOCAL_IPV4_ADDRESS, UDP_PORT)
+    udp_socket, target_address = open_udp(UDP_PORT)
 
     try:
         if continuous_send:

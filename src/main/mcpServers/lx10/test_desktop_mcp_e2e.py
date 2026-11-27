@@ -23,11 +23,36 @@ from mcp.client.stdio import stdio_client
 
 from tools.ftp_result_query import FTP_FILE_TRANSFER_RESULT_GET, FTP_FILE_TRANSFER_RESULT_RSP, FTP_SUCCESS
 from tools.ftp_result_query import calculate_crc_two_bytes
+from tools.runtime_settings import open_udp
 
 ROOT = Path(__file__).resolve().parent
 LOOPBACK = "127.0.0.1"
 USERNAME = "test-operator"
 PASSWORD = "loopback-test-only"
+
+
+@pytest.mark.parametrize(("channel", "port"), [("SMU", 10030), ("M3", 3001)])
+def test_udp_target_precedence(monkeypatch, channel, port):
+    for field in ("DEVICE_IP", "SOURCE_IP", f"{channel}_IP", f"{channel}_SOURCE_IP", f"{channel}_PORT"):
+        monkeypatch.delenv(f"RAVEN_LX10_{field}", raising=False)
+
+    udp_socket, target = open_udp(port, channel=channel)
+    with udp_socket:
+        assert target == ("172.77.245.1", port)
+
+    monkeypatch.setenv("RAVEN_LX10_DEVICE_IP", "192.0.2.1")
+    udp_socket, target = open_udp(port, channel=channel)
+    with udp_socket:
+        assert target == ("192.0.2.1", port)
+
+    monkeypatch.setenv(f"RAVEN_LX10_{channel}_IP", "192.0.2.2")
+    udp_socket, target = open_udp(port, channel=channel)
+    with udp_socket:
+        assert target == ("192.0.2.2", port)
+
+    udp_socket, target = open_udp(port, channel=channel, target_ip="192.0.2.3")
+    with udp_socket:
+        assert target == ("192.0.2.3", port)
 
 
 class FakeUdpBoard(asyncio.DatagramProtocol):

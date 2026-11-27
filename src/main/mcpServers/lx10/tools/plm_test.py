@@ -17,7 +17,6 @@ else:
     from runtime_settings import open_udp
 
 UDP_PORT = 10030
-LOCAL_IPV4_ADDRESS = "172.77.245.111"
 
 MESSAGE_HEADER = b"\xeb\x90"
 VERSION = 0b000
@@ -113,7 +112,7 @@ def trigger_plm_send_file(
 
     packet = PlmTestSendFileReq(file_path=file_path, file_type=file_type)
     message = create_message(packet)
-    udp_socket, target_address = open_udp(LOCAL_IPV4_ADDRESS, port, target_ip=target_ip)
+    udp_socket, target_address = open_udp(port, target_ip=target_ip)
 
     with udp_socket:
         udp_socket.settimeout(UDP_TIMEOUT_SECONDS)
@@ -148,8 +147,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--target-ip",
-        default=LOCAL_IPV4_ADDRESS,
-        help=f"OAM board IPv4 address; default {LOCAL_IPV4_ADDRESS}",
+        help="OAM board IPv4 address. Uses the workstation UDP settings by default.",
     )
     parser.add_argument(
         "--port",

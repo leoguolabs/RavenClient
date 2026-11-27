@@ -10,7 +10,6 @@ else:
 
 # Define constants based on C code analysis
 UDP_PORT = 3001  # REMOTE_MEAS_LOCAL_PORT from C code
-LOCAL_IP_ADDRESS = '172.77.245.111'  # REMOTE_MEAS_IP_ADDR from C code
 
 # Message header constants from C code
 # Note: C code expects bytes in order: 0x90, 0xEB, 0x90, 0xEB for header check
@@ -176,7 +175,7 @@ def send_tod_broadcast(cmd_id=CAN_TIME_OF_DATE_BROADCAST, integer_seconds=None, 
         - UART frame header uses raw byte sequence to match C code byte checking / UART帧头使用原始字节序列以匹配C代码的字节检查
     """
 
-    udp_socket, target_address = open_udp(LOCAL_IP_ADDRESS, UDP_PORT, channel="M3")
+    udp_socket, target_address = open_udp(UDP_PORT, channel="M3")
 
     try:
         if continuous_send:

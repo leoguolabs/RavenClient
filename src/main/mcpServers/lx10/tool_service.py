@@ -2723,8 +2723,7 @@ print(parsed['status'])"""
                         },
                         "target_ip": {
                             "type": "string",
-                            "description": "OAM板IPv4地址，缺省为主控板172.77.245.111",
-                            "default": "172.77.245.111"
+                            "description": f"OAM板IPv4地址。省略时使用客户端UDP配置，默认 {runtime_settings.DEFAULT_UDP_TARGET_IP}"
                         }
                     },
                     "additionalProperties": False
