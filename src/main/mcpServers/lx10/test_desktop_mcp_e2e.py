@@ -11,6 +11,7 @@ import struct
 import sys
 import tarfile
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -22,7 +23,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from tools.ftp_result_query import FTP_FILE_TRANSFER_RESULT_GET, FTP_FILE_TRANSFER_RESULT_RSP, FTP_SUCCESS
-from tools.ftp_result_query import calculate_crc_two_bytes
+from tools.ftp_result_query import calculate_crc_two_bytes, parse_response_message
+from tools.ftp_server import BoardAuthorizer
+from pyftpdlib.authorizers import AuthenticationFailed
 from tools.runtime_settings import open_udp
 
 ROOT = Path(__file__).resolve().parent
@@ -55,11 +58,33 @@ def test_udp_target_precedence(monkeypatch, channel, port):
         assert target == ("192.0.2.3", port)
 
 
+def test_board_identity_is_restricted(tmp_path):
+    from types import SimpleNamespace
+
+    board = BoardAuthorizer("192.0.2.3")
+    board.add_anonymous(str(tmp_path), perm="e")
+    with pytest.raises(AuthenticationFailed):
+        board.validate_authentication("anonymous", "", SimpleNamespace(remote_ip="192.0.2.4"))
+    with pytest.raises(ValueError):
+        BoardAuthorizer("0.0.0.0")
+
+
+def test_ftp_response_validation():
+    legacy = bytes.fromhex("1A CF 11 83 40 00 00 03 01 DB FF AA AC F4")
+    assert parse_response_message(legacy).result == 0xFF
+    for invalid in (legacy[:-2], legacy[:-1] + b"\0", b"\0\0" + legacy[2:]):
+        with pytest.raises(ValueError):
+            parse_response_message(invalid)
+
+
 class FakeUdpBoard(asyncio.DatagramProtocol):
     def __init__(self, expected_reply_port=None):
         self.expected_reply_port = expected_reply_port
         self.received = asyncio.Queue()
         self.transport = None
+        self.result = FTP_SUCCESS
+        self.acknowledgement = 0
+        self.upgrade_result = 0x22
 
     def connection_made(self, transport):
         self.transport = transport
@@ -68,11 +93,27 @@ class FakeUdpBoard(asyncio.DatagramProtocol):
         self.received.put_nowait((data, peer))
         if self.expected_reply_port is None or len(data) < 10:
             return
-        if int.from_bytes(data[8:10], "big") != FTP_FILE_TRANSFER_RESULT_GET:
+        command = int.from_bytes(data[8:10], "big")
+        if command not in (0x01D1, FTP_FILE_TRANSFER_RESULT_GET, 0x340E):
             return
-        reply = data[:6] + struct.pack("!HHBB", 3, FTP_FILE_TRANSFER_RESULT_RSP, FTP_SUCCESS, 0xAA)
-        reply += struct.pack("!H", calculate_crc_two_bytes(reply))
-        self.transport.sendto(reply, (peer[0], self.expected_reply_port))
+
+        def send_reply(payload, corrupt=False):
+            frame = data[:6] + struct.pack("!H", len(payload) - 1) + payload
+            checksum = calculate_crc_two_bytes(frame) ^ int(corrupt)
+            self.transport.sendto(frame + struct.pack("!H", checksum), (peer[0], self.expected_reply_port))
+
+        if command == 0x01D1:
+            if self.acknowledgement is not None:
+                send_reply(struct.pack("!HB32sB", 0x01BF, self.acknowledgement, data[11:43], 0xAA))
+        elif command == 0x340E:
+            send_reply(struct.pack("!HBB", FTP_FILE_TRANSFER_RESULT_RSP, FTP_SUCCESS, 0xAA))
+            send_reply(struct.pack("!HBB", 0x340F, 0, 0), corrupt=True)
+            if self.upgrade_result is not None:
+                send_reply(struct.pack("!HBB", 0x340F, self.upgrade_result, 0))
+        else:
+            send_reply(struct.pack("!HB32sB", 0x01BF, 0, bytes(32), 0xAA))
+            send_reply(struct.pack("!HBB", 0x340F, 0, 0))
+            send_reply(struct.pack("!HBB", FTP_FILE_TRANSFER_RESULT_RSP, self.result, 0xAA))
 
     async def packet(self):
         data, peer = await asyncio.wait_for(self.received.get(), 8)
@@ -201,6 +242,25 @@ def fixture_file(root, path, content):
     return file
 
 
+def fetch_firmware(port, packet):
+    assert len(packet) == 148
+    command, kind, subtype, size, operation, path, padding = struct.unpack("!HBBIB128sB", packet[8:-2])
+    assert (command, kind, subtype, operation, padding) == (0x1D1, 0xFF, 0, 0, 0xAA)
+    assert path.rstrip(b"\0") == b"/firmware/test.bin"
+    with ftplib.FTP() as client:
+        client.connect(LOOPBACK, port, timeout=5)
+        client.login()
+        with pytest.raises(ftplib.error_perm):
+            client.storbinary("STOR firmware/test.bin", BytesIO(b"invalid"))
+        with pytest.raises(ftplib.error_perm):
+            client.retrbinary("RETR logs/private.log", lambda _: None)
+        received = BytesIO()
+        client.retrbinary("RETR " + path.rstrip(b"\0").decode(), received.write)
+        assert len(received.getvalue()) == size
+        received.seek(0)
+        client.storbinary("STOR upload/returned.bin", received)
+
+
 def ftp_roundtrip(port):
     with ftplib.FTP() as client:
         client.connect(LOOPBACK, port, timeout=5)
@@ -221,7 +281,9 @@ async def test_all_lx10_capabilities_over_stdio(tmp_path):
     fixture_file(device, "/tmp/oam/log/board.log", "LX10 test board")
     fixture_file(device, "/tmp/xw5gc/core.log", "LX10 fake core")
     for role in ("cucp", "cuup", "du"):
-        fixture_file(device, f"/tmp/tmpfs/log/gnb_{role}/gnb_{role}-2026-01-01/stack.log", "LX10 fake stack")
+        log_dir = f"/tmp/tmpfs/log/gnb_{role}/gnb_{role}-2026-01-01"
+        fixture_file(device, f"{log_dir}/stack.log", "LX10 fake stack")
+        fixture_file(device, f"{log_dir}/stack.json", "{}")
     config_file = device / "mnt/data/xml/lx10cfg.dat"
     config_file.parent.mkdir(parents=True)
 
@@ -252,6 +314,7 @@ async def test_all_lx10_capabilities_over_stdio(tmp_path):
                 cwd=str(tmp_path),
                 env={
                     "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
+                    **({"TZ": os.environ["TZ"]} if "TZ" in os.environ else {}),
                     "RAVEN_MCP_DATA_DIR": str(data),
                     "RAVEN_LX10_DEVICE_IP": LOOPBACK,
                     "RAVEN_LX10_SOURCE_IP": LOOPBACK,
@@ -259,6 +322,7 @@ async def test_all_lx10_capabilities_over_stdio(tmp_path):
                     "RAVEN_LX10_SMU_REPLY_PORT": str(reply_port),
                     "RAVEN_LX10_M3_PORT": str(m3_transport.get_extra_info("sockname")[1]),
                     "RAVEN_LX10_FTP_BIND_IP": LOOPBACK,
+                    "RAVEN_LX10_FTP_ANONYMOUS_IP": LOOPBACK,
                     "RAVEN_LX10_FTP_PORT": str(ftp_port),
                     "RAVEN_LX10_FTP_USERNAME": USERNAME, "RAVEN_LX10_FTP_PASSWORD": PASSWORD,
                     "RAVEN_LX10_SCPI_IP": LOOPBACK,
@@ -272,8 +336,8 @@ async def test_all_lx10_capabilities_over_stdio(tmp_path):
             with subprocess_log.open("w") as errlog:
                 async with stdio_client(params, errlog=errlog) as (read, write):
                     async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=40)) as session:
-                        await exercise_tools(session, smu, m3, ftp_port, config_file, version_file, scpi_commands, ssh_commands)
                         await wait_for_excel_preload(subprocess_log)
+                        await exercise_tools(session, smu, m3, ftp_port, config_file, version_file, scpi_commands, ssh_commands)
     finally:
         scpi_server.close()
         await scpi_server.wait_closed()
@@ -307,23 +371,68 @@ async def exercise_tools(session, smu, m3, ftp_port, config_file, version_file, 
     assert status["ftp"]["running"]
     await asyncio.to_thread(ftp_roundtrip, ftp_port)
 
-    for tool, args in (
-        ("send_satellite_ephemeris", {}),
-        ("send_satellite_quaternion", {}),
-        ("send_gnss_navigation_parameters", {}),
-        ("request_file_recollection", {"file_name": "test.txt"}),
-        ("set_file_priority", {}),
-        ("send_firmware_download_request", {"file_path": "/upload/test.txt", "file_size": 14}),
-        ("trigger_plm_send_file_test", {"file_path": "/tmp/oam/log/board.log"}),
-        ("trigger_plm_forward_file_test", {"file_name": "board.log"}),
-        ("start_satellite_upgrade", {}),
-        ("query_upgrade_status", {"random_string": "test"}),
+    root = Path(status["ftp"]["ftp_directory"])
+    (root / "logs/private.log").write_bytes(b"private")
+    firmware = bytes(range(256)) * 4097
+    (root / "firmware/test.bin").write_bytes(firmware)
+    listing = await invoke("list_ftp_files")
+    assert {"file_path": "/firmware/test.bin", "file_size": len(firmware), "is_directory": False} in listing["entries"]
+    for invalid in ("../", "/../", "/firmware/../config", "/C:/"):
+        assert (await session.call_tool("list_ftp_files", {"path": invalid})).isError
+    for invalid in (
+        {"file_path": "/firmware/missing.bin"},
+        {"file_path": "/firmware/test.bin/"},
+        {"file_path": "/logs/private.log"},
+        {"file_path": "/firmware/test.bin", "reply_timeout": -1},
+        {"file_path": "/firmware/test.bin", "file_size": 1},
+        {"file_path": "/firmware/" + "包" * 40},
     ):
-        await invoke(tool, **args)
+        assert (await session.call_tool("send_firmware_download_request", invalid)).isError
+
+    before_send = int(time.time()) - 1_136_073_600
+    for tool, args, command in (
+        ("send_satellite_ephemeris", {}, 0x0001),
+        ("send_satellite_quaternion", {}, 0x0002),
+        ("send_gnss_navigation_parameters", {}, 0x0A00),
+        ("request_file_recollection", {"file_name": "test.txt"}, 0x0811),
+        ("set_file_priority", {"file_type": "remote_sensing_file", "priority_level": 4}, 0x0812),
+        ("send_firmware_download_request", {"file_path": "/firmware/test.bin", "reply_timeout": 2}, 0x01D1),
+        ("trigger_plm_send_file_test", {"file_path": "/tmp/oam/log/board.log"}, 0x0B01),
+        ("trigger_plm_forward_file_test", {"file_name": "board.log"}, 0x0B01),
+        ("start_satellite_upgrade", {}, 0x340A),
+        ("query_upgrade_status", {"random_string": "test"}, 0x340E),
+    ):
+        response = await invoke(tool, **args)
+        if command == 0x01D1:
+            assert response["accepted"] and response["response_received"]
+        if command == 0x340E:
+            assert response["request_sent"] and not response["response_received"]
+            assert response["upgrade_status"] is None
         packet, _ = await smu.packet()
         assert packet.startswith(b"\xeb\x90"), tool
+        assert int.from_bytes(packet[6:8], "big") == len(packet) - 11, tool
+        assert int.from_bytes(packet[8:10], "big") == command, tool
+        assert calculate_crc_two_bytes(packet[:-2]) == int.from_bytes(packet[-2:], "big"), tool
+        if command in (0x0001, 0x0002):
+            seconds = int.from_bytes(packet[19:23], "big") - 3 if command == 1 else int.from_bytes(packet[10:14], "big")
+            assert before_send <= seconds <= int(time.time()) - 1_136_073_600
+        if command == 0x0812:
+            assert packet[10:16] == bytes([1, 4, 3, 4, 5, 255])
+        if command == 0x01D1:
+            await asyncio.to_thread(fetch_firmware, ftp_port, packet)
+            assert (root / "upload/returned.bin").read_bytes() == firmware
     await invoke("send_tod_broadcast")
-    assert (await m3.packet())[0]
+    tod = (await m3.packet())[0]
+    assert tod.startswith(bytes.fromhex("90 eb 90 eb")) and tod.endswith(bytes.fromhex("1a cf 1a cf"))
+    assert sum(tod[:-5]) % 256 == tod[-5]
+    await invoke("update_simulation_defaults", auto_start_tasks={
+        "tod_broadcast_default": {"parameters": {"interval": 0.5, "decimal_seconds": 750000}}
+    })
+    await invoke("start_background_task", task_id="tod_broadcast_default")
+    tod_start = int(datetime(2024, 3, 17, 23, tzinfo=timezone.utc).timestamp())
+    for expected in ((tod_start, 750000), (tod_start + 1, 250000)):
+        assert struct.unpack("!II", (await m3.packet())[0][26:34]) == expected
+    await invoke("stop_background_task", task_id="tod_broadcast_default")
     ftp_result = await invoke("query_ftp_transfer_result")
     assert ftp_result["data"]["ftp_status"]["is_success"]
     assert (await smu.packet())[1] == smu.expected_reply_port
@@ -332,14 +441,62 @@ async def exercise_tools(session, smu, m3, ftp_port, config_file, version_file, 
     for _ in results:
         assert (await smu.packet())[1] == smu.expected_reply_port
 
+    for code, flag in ((0, "is_in_progress"), (0xFF, "is_failed")):
+        smu.result = code
+        result = await invoke("query_ftp_transfer_result")
+        assert result["data"]["ftp_status"][flag]
+        assert not result["data"]["ftp_status"]["is_success"]
+        await smu.packet()
+    smu.result = FTP_SUCCESS
+    for ack in (0x11, None):
+        smu.acknowledgement = ack
+        reply = await session.call_tool("send_firmware_download_request", {
+            "file_path": "/firmware/test.bin", "reply_timeout": 0.25
+        })
+        assert reply.isError and reply.structuredContent["request_sent"]
+        assert reply.structuredContent["accepted"] is (None if ack is None else False)
+        assert reply.structuredContent["response_received"] == (ack is not None)
+        await smu.packet()
+    smu.acknowledgement = 0
+    for code, state in ((0x22, "initial"), (0x11, "in_progress"), (0xFF, "failed"), (0, "success"), (0x77, "unknown")):
+        smu.upgrade_result = code
+        upgrade = await invoke("query_upgrade_status", random_string="", reply_timeout=1)
+        assert upgrade["response_received"] and upgrade["upgrade_status"]["state"] == state
+        assert (await smu.packet())[1] == smu.expected_reply_port
+    smu.upgrade_result = None
+    unanswered = await session.call_tool("query_upgrade_status", {"random_string": "", "reply_timeout": 0.25})
+    assert unanswered.isError and unanswered.structuredContent["request_sent"]
+    assert unanswered.structuredContent["upgrade_status"] is None
+    await smu.packet()
     health = await invoke("satellite_health_check", target_ip=LOOPBACK)
     assert health["connectivity"]["status"] == "reachable"
     assert (await smu.packet())[1] == smu.expected_reply_port
+    assert (await session.call_tool("start_background_task", {"task_id": "navigation_default", "replay": True})).isError
+    await invoke("start_background_task", task_id="ephemeris_default", replay=True)
+    first_second = int((datetime(2025, 5, 2, 14) - datetime(2006, 1, 1)).total_seconds())
+    for offset in range(2):
+        simulated, _ = await smu.packet()
+        assert simulated[8:10] == bytes.fromhex("00 01")
+        assert int.from_bytes(simulated[19:23], "big") == first_second + offset
+    await invoke("stop_background_task", task_id="ephemeris_default")
+    for name, command in (
+        ("send_satellite_ephemeris", 0x0001),
+        ("send_satellite_quaternion", 0x0002),
+        ("send_gnss_navigation_parameters", 0x0A00),
+    ):
+        running = await invoke(name, continuous_send=True, interval=0.5)
+        for _ in range(2):
+            frame, _ = await smu.packet()
+            assert int.from_bytes(frame[8:10], "big") == command
+        await invoke("stop_background_task", task_id=running["task_id"])
+    assert (await session.call_tool("send_satellite_quaternion", {"continuous_send": True, "interval": 0})).isError
     await invoke("get_simulation_defaults", random_string="test")
+    assert (await session.call_tool("update_simulation_defaults", {"auto_start_tasks": {"navigation_default": None}})).isError
     await invoke("update_simulation_defaults", auto_start_tasks={"navigation_default": {"parameters": {"interval": 0.1}}})
     await invoke("start_background_task", task_id="navigation_default")
     assert (await smu.packet())[0]
-    await invoke("get_task_status", task_id="navigation_default")
+    task = await invoke("get_task_status", task_id="navigation_default")
+    assert task["task_status"]["parameters"]["interval"] == 0.1
     await invoke("list_background_tasks", random_string="test")
     await invoke("stop_background_task", task_id="navigation_default")
     await invoke(
@@ -348,7 +505,15 @@ async def exercise_tools(session, smu, m3, ftp_port, config_file, version_file, 
     )
     await invoke("list_scheduled_tasks", random_string="test")
     await invoke("cancel_scheduled_task", task_id="fixture-scheduled")
-    await invoke("stop_all_background_tasks", random_string="test")
+    await invoke(
+        "schedule_background_task", task_id="fixture-trigger", task_type="tod_broadcast",
+        scheduled_time=(datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(), parameters={"interval": 10},
+    )
+    assert (await m3.packet())[0].startswith(bytes.fromhex("90 eb 90 eb"))
+    triggered = await invoke("get_task_status", task_id="fixture-trigger")
+    assert triggered["task_status"]["status"] == "running"
+    stopped = await invoke("stop_all_background_tasks", random_string="test")
+    assert stopped["stopped_count"] == 1
 
     assert (await invoke("get_ftp_server_status", random_string="test"))["ftp_server"]["running"]
     script = await invoke(
@@ -385,7 +550,7 @@ async def exercise_tools(session, smu, m3, ftp_port, config_file, version_file, 
     }
     for tool, args in (
         ("collect_logs_by_hardware_async", {"hardware_list": ["BPO1-D2000_1"]}),
-        ("collect_logs_by_software_async", {"software_list": ["MAIN_OAM"]}),
+        ("collect_logs_by_software_async", {"software_list": ["MAIN_OAM"], "output_dir": "/opt/soft/Satellite_McpServer/ftp_data/logs"}),
         ("collect_all_logs_async", {}),
     ):
         task = await invoke(tool, **metadata, **args)
@@ -395,6 +560,7 @@ async def exercise_tools(session, smu, m3, ftp_port, config_file, version_file, 
                 break
             await asyncio.sleep(0.25)
         assert state["status"] == "completed", (tool, state)
+        assert Path(state["result"]["archive_path"]).is_relative_to(root / "logs")
         with tarfile.open(state["result"]["archive_path"]) as archive:
             assert any(name.endswith(".log") for name in archive.getnames()), tool
 
@@ -403,8 +569,21 @@ async def exercise_tools(session, smu, m3, ftp_port, config_file, version_file, 
     for resource in resources:
         reply = await session.read_resource(resource.uri)
         assert reply.contents[0].text
-    assert (await invoke("satellite_mcp_restart"))["status"] == "restarted"
+    await invoke("start_background_task", task_id="quaternion_default")
+    restart = await invoke("satellite_mcp_restart")
+    assert restart["status"] == "restarted" and restart["background_tasks_stopped"] == 1
     await asyncio.to_thread(ftp_roundtrip, ftp_port)
     assert (await invoke("satellite_mcp_shutdown"))["status"] == "shutting_down"
     assert not (await invoke("satellite_mcp_status"))["ftp"]["running"]
+    assert (await session.call_tool("send_firmware_download_request", {"file_path": "/firmware/test.bin"})).isError
+    with socket.socket() as occupied:
+        occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        occupied.bind((LOOPBACK, ftp_port))
+        occupied.listen()
+        assert (await session.call_tool("satellite_mcp_restart", {})).isError
+        failed = await invoke("satellite_mcp_status")
+        assert not failed["ftp"]["running"] and failed["ftp"]["error"]
+    await invoke("satellite_mcp_restart")
+    await asyncio.to_thread(ftp_roundtrip, ftp_port)
+    await invoke("satellite_mcp_shutdown")
     assert tested == available, {"unverified": available - tested, "unlisted": tested - available}

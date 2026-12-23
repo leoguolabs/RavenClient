@@ -4,7 +4,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import BraveSearchServer from './brave-search'
 import DifyKnowledgeServer from './dify-knowledge'
 import FetchServer from './fetch'
-import FileTransferServer from './file-transfer'
+import FileTransferServer, { type GetLx10Client } from './file-transfer'
 import FileSystemServer from './filesystem'
 import MemoryServer from './memory'
 import PythonServer from './python'
@@ -12,8 +12,13 @@ import ThinkingServer from './sequentialthinking'
 
 const logger = loggerService.withContext('MCPFactory')
 
-export function createInMemoryMCPServer(name: string, args: string[] = [], envs: Record<string, string> = {}): Server {
-  logger.debug(`[MCP] Creating in-memory MCP server: ${name} with args: ${args} and envs: ${JSON.stringify(envs)}`)
+export function createInMemoryMCPServer(
+  name: string,
+  args: string[] = [],
+  envs: Record<string, string> = {},
+  getLx10Client: GetLx10Client = () => undefined
+): Server {
+  logger.debug(`[MCP] Creating in-memory MCP server: ${name}`)
   switch (name) {
     case '@cherry/memory': {
       const envPath = envs.MEMORY_FILE_PATH
@@ -39,7 +44,7 @@ export function createInMemoryMCPServer(name: string, args: string[] = [], envs:
       return new PythonServer().server
     }
     case '@raven/file-transfer': {
-      return new FileTransferServer().server
+      return new FileTransferServer(getLx10Client).server
     }
     default:
       throw new Error(`Unknown in-memory MCP server: ${name}`)

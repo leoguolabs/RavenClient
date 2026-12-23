@@ -624,7 +624,7 @@ const McpSettings: React.FC = () => {
                   rows={server.managedPackageId === 'lx10-satellite' ? 7 : 3}
                   placeholder={
                     server.managedPackageId === 'lx10-satellite'
-                      ? 'RAVEN_LX10_DEVICE_IP=\nRAVEN_LX10_SOURCE_IP=\nRAVEN_LX10_SMU_PORT=10030\nRAVEN_LX10_SMU_REPLY_PORT=10031\nRAVEN_LX10_FTP_BIND_IP=\nRAVEN_LX10_FTP_USERNAME=\nRAVEN_LX10_FTP_PASSWORD='
+                      ? 'RAVEN_LX10_DEVICE_IP=\nRAVEN_LX10_SOURCE_IP=\nRAVEN_LX10_SMU_PORT=10030\nRAVEN_LX10_SMU_REPLY_PORT=10031\nRAVEN_LX10_FTP_BIND_IP=\nRAVEN_LX10_FTP_ANONYMOUS_IP=\nRAVEN_LX10_FTP_USERNAME=\nRAVEN_LX10_FTP_PASSWORD='
                       : 'KEY1=value1\nKEY2=value2'
                   }
                   style={{ fontFamily: 'monospace' }}

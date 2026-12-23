@@ -473,7 +473,7 @@ const DeviceLogListView: FC<DeviceLogListViewProps> = () => {
       fileName: file.name,
       filePath: file.path,
       fileSize: file.size,
-      ftpConfig
+      host: ftpConfig.host
     })
 
     setDownloadingFileIds((prev) => new Set(prev).add(file.id))
@@ -535,7 +535,7 @@ const DeviceLogListView: FC<DeviceLogListViewProps> = () => {
         fileId: file.id,
         fileName: file.name,
         filePath: file.path,
-        ftpConfig,
+        host: ftpConfig.host,
         originalError: error
       })
 

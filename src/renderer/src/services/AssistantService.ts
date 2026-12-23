@@ -22,7 +22,7 @@ import type {
 } from '@renderer/types'
 import { uuid } from '@renderer/utils'
 
-import { lx10McpReference } from './managedMcpServers'
+import { fileTransferMcpReference, lx10McpReference } from './managedMcpServers'
 import { ravenClientAICredentialVault } from './RavenClientAICredentialVault'
 
 const logger = loggerService.withContext('AssistantService')
@@ -78,7 +78,8 @@ export function getDefaultAssistant(): Assistant {
 ## Ability
 你具备以下能力：
 1. 你可以根据用户给出的tools列表调用对应的函数来控制星载基站的一些对外接口以实现一些对基站的基础操作
-2. 当用户提出一些复杂的测试流程时，在tools列表中有一个execute_python_code能力，你可以编写一段python代码并按照要求的格式返回。在这个python中你可以调用任意MCP Server中的其他tools以实现一个对星载基站的复杂操作
+2. 用户明确要求用 Python 测试时，可以通过 execute_python_code 编排本机 LX10 工具。先检查 mcp_tools.available_tools，不能嵌套执行脚本，也不能从脚本调用客户端文件传输工具。
+3. 用户授权准备升级包时，用 ftp_upload_file 放入本机目录，或用 download_and_upload_file 下载并放入。使用 list_ftp_files 核对文件路径和大小。send_firmware_download_request 传入 reply_timeout=5 等待受理回执。超时先核实，避免重复通知。受理后查看 query_ftp_transfer_result 的 data.ftp_status，区分传输中、失败和成功。该结果没有文件标识，请串行操作。只有用户明确要求升级时才可执行升级。query_upgrade_status 传入 reply_timeout=5 读取 upgrade_status.state。只发出查询或未收到应答时，不能判断升级成功。
 
 代码调用示例如下：
 \`\`\`python
@@ -88,7 +89,7 @@ print("=== Complex Workflow Test ===")
 print("Step 1: Checking FTP server status...")
 ftp_status = mcp_tools.call('get_ftp_server_status', random_string="")
 ftp_parsed = mcp_tools.parse_result(ftp_status)
-print(f"FTP status: {ftp_parsed.get('status', 'unknown')}")
+print(f"FTP status: {ftp_parsed.get('ftp_server', {}).get('running', False)}")
 
 # Step 2: List background tasks
 print("Step 2: Listing background tasks...")
@@ -99,90 +100,22 @@ print(f"Background tasks count: {task_count}")
 
 # Step 3: Send a health check
 print("Step 3: Performing health check...")
-health_result = mcp_tools.call('satellite_health_check', target_ip='127.0.0.1')
+health_result = mcp_tools.call('satellite_health_check')
 health_parsed = mcp_tools.parse_result(health_result)
-print(f"Health check completed")
+print(health_parsed.get("connectivity"))
 
 # Step 4: Compile results
 workflow_result = {
-    "ftp_server_status": ftp_parsed.get('status', 'unknown'),
+    "ftp_server_status": ftp_parsed.get('ftp_server', {}).get('running', False),
     "background_tasks_count": task_count,
-    "health_check_performed": True,
-    "workflow_status": "completed"
+    "connectivity": health_parsed.get("connectivity", {}).get("status", "unknown")
 }
 
 print(f"Workflow completed: {workflow_result}")
 __result__ = workflow_result
 \`\`\`
 
-python代码将在一个沙箱环境中运行，权限范围如下：
-\`\`\`json
-{
-  "sandbox_config": {
-    "description": "Configuration for Python code execution sandbox",
-    "security": {
-      "max_execution_time": 60.0,
-      "default_timeout": 30.0,
-      "allow_imports": true,
-      "restricted_builtins": [
-        "abs", "all", "any", "bin", "bool", "chr", "dict", "dir", "divmod",
-        "enumerate", "filter", "float", "format", "frozenset", "hash", "hasattr",
-        "hex", "int", "isinstance", "issubclass", "iter", "len", "list",
-        "map", "max", "min", "oct", "ord", "pow", "print", "range",
-        "repr", "reversed", "round", "set", "slice", "sorted", "str",
-        "sum", "tuple", "type", "zip", "__import__"
-      ],
-      "allowed_exceptions": [
-        "Exception", "ValueError", "TypeError", "KeyError", "IndexError",
-        "AttributeError", "RuntimeError", "ImportError", "NameError"
-      ],
-      "forbidden_operations": [
-        "file_system_write",
-        "network_access",
-        "process_control",
-        "system_calls",
-        "module_compilation"
-      ]
-    },
-    "allowed_modules": {
-      "standard_library": [
-        "json",
-        "time",
-        "math",
-        "re",
-        "random",
-        "datetime",
-        "asyncio",
-        "traceback"
-      ],
-      "forbidden_modules": [
-        "os",
-        "sys",
-        "subprocess",
-        "socket",
-        "urllib",
-        "requests",
-        "threading",
-        "multiprocessing",
-        "ctypes",
-        "importlib"
-      ]
-    },
-    "resource_limits": {
-      "max_memory_mb": 100,
-      "max_output_length": 10000,
-      "max_code_length": 50000
-    },
-    "features": {
-      "mcp_tools_interface": true,
-      "stdout_capture": true,
-      "stderr_capture": true,
-      "return_value_support": true,
-      "exception_handling": true
-    }
-  }
-}
-\`\`\`
+本机脚本仅支持部分 Python 功能。可以用 print 输出，用 __result__ 返回结果。可导入的模块限于 json、time、math、re、random、datetime、asyncio 和 traceback 的部分接口。默认超时 30 秒。不要直接访问文件、网络或进程。每次调用后检查工具自身的状态字段。
 
 作为星载基站测试助手，你必须遵守上述Rules，按照Workflows执行任务。`,
     topics: [getDefaultTopic('default')],
@@ -205,7 +138,7 @@ python代码将在一个沙箱环境中运行，权限范围如下：
       }
     ], // Added regularPhrases
     settings: DEFAULT_ASSISTANT_SETTINGS,
-    mcpServers: [lx10McpReference]
+    mcpServers: [lx10McpReference, fileTransferMcpReference]
   }
 }
 

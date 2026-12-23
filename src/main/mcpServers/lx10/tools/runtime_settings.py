@@ -6,6 +6,8 @@ from pathlib import Path
 
 ASSET_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_UDP_TARGET_IP = "172.77.245.1"
+# P_OAM_Udp_SMC.c subtracts the UTC 2006-01-01 epoch from Unix time.
+BEIDOU_EPOCH_DIFF = 1_136_073_600
 
 
 def desktop() -> bool:

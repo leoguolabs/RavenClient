@@ -17,13 +17,18 @@ import json
 from typing import Dict, Any, Optional, Callable
 from enum import Enum
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 # Import satellite tools
 from . import ephemeris, quaternion, tod_broadcast, navigation
 from .runtime_settings import data_path
 
 logger = logging.getLogger(__name__)
+
+def _ephemeris_target():
+    # The sample files store UTC timestamps without a timezone suffix.
+    return (datetime.now(timezone.utc) + timedelta(seconds=3)).replace(tzinfo=None, microsecond=0)
+
 
 class TaskStatus(Enum):
     """Task status enumeration"""
@@ -406,6 +411,8 @@ class TaskController:
 
             try:
                 fixed_dt = datetime.fromisoformat(fixed_time_str)
+                if fixed_dt.tzinfo is None:
+                    fixed_dt = fixed_dt.replace(tzinfo=timezone.utc)
                 self._tod_fixed_start_seconds = int(fixed_dt.timestamp())
                 logger.info(f"Loaded fixed TOD start time from config: {fixed_time_str} -> {self._tod_fixed_start_seconds}")
                 return self._tod_fixed_start_seconds
@@ -416,7 +423,7 @@ class TaskController:
             logger.warning(f"Failed to load TOD fixed start time: {e}")
             return None
 
-    def create_task(self, task_id: str, task_type: str, parameters: Dict[str, Any]) -> bool:
+    def create_task(self, task_id: str, task_type: str, parameters: Dict[str, Any], *, replace_stopped=False) -> bool:
         """
         Create a new background task
 
@@ -429,7 +436,9 @@ class TaskController:
             bool: True if task created successfully
         """
         with self.lock:
-            if task_id in self.tasks:
+            existing = self.tasks.get(task_id)
+            if existing and (not replace_stopped or task_id in self.scheduled_tasks
+                             or (existing.thread and existing.thread.is_alive())):
                 logger.warning(f"Task {task_id} already exists")
                 return False
 
@@ -449,7 +458,7 @@ class TaskController:
             logger.info(f"Created task {task_id} of type {task_type}")
             return True
 
-    def start_task(self, task_id: str) -> bool:
+    def start_task(self, task_id: str, *, replay: bool = False) -> bool:
         """
         Start a background task
 
@@ -469,8 +478,8 @@ class TaskController:
 
             task_info = self.tasks[task_id]
 
-            if task_info.status == TaskStatus.RUNNING:
-                logger.warning(f"Task {task_id} is already running")
+            if task_info.thread and task_info.thread.is_alive():
+                logger.warning(f"Task {task_id} is already running or stopping")
                 return False
 
             # Load default parameters from config file and merge with existing parameters
@@ -482,6 +491,19 @@ class TaskController:
                 merged_params.update(task_info.parameters)
                 task_info.parameters = merged_params
                 logger.info(f"Merged config defaults with task parameters for {task_id}")
+
+            interval = task_info.parameters.get("interval", 1)
+            if type(interval) not in (float, int) or not 0 < interval <= threading.TIMEOUT_MAX:
+                logger.error(f"Invalid interval for task {task_id}")
+                return False
+
+            if replay and task_info.task_type != "ephemeris":
+                raise ValueError("Historical replay is only available for ephemeris tasks")
+            if (task_info.task_type == "ephemeris" and not replay
+                    and task_info.parameters.get("data_source") != "manual"
+                    and self.preloaded_excel_records
+                    and self.preloaded_excel_records[-1]["ts"] < _ephemeris_target()):
+                raise ValueError("星历已过期。请提供当前星历，或仅在仿真时明确指定 replay=true 回放历史记录")
 
             # Reset stop event
             task_info.stop_event.clear()
@@ -501,7 +523,7 @@ class TaskController:
 
             thread = threading.Thread(
                 target=target_func,
-                args=(task_id,),
+                args=(task_id, replay) if task_info.task_type == "ephemeris" else (task_id,),
                 daemon=True,
                 name=f"Task-{task_id}"
             )
@@ -540,8 +562,16 @@ class TaskController:
             task_info.stop_event.set()
             task_info.status = TaskStatus.STOPPED
 
-            logger.info(f"Stopped task {task_id}")
-            return True
+            thread = task_info.thread
+
+        # A worker can take the controller lock on exit. Join only after releasing it.
+        if thread and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+            if thread.is_alive():
+                logger.error(f"Task {task_id} has not stopped yet")
+                return False
+        logger.info(f"Stopped task {task_id}")
+        return True
 
     def remove_task(self, task_id: str) -> bool:
         """
@@ -691,22 +721,23 @@ class TaskController:
         Returns:
             Number of tasks stopped
         """
-        stopped_count = 0
         with self.lock:
-            for task_id in list(self.tasks.keys()):
-                if self.tasks[task_id].status == TaskStatus.RUNNING:
-                    if self.stop_task(task_id):
-                        stopped_count += 1
-        return stopped_count
+            running = [task_id for task_id, task in self.tasks.items() if task.status == TaskStatus.RUNNING]
+        return sum(self.stop_task(task_id) for task_id in running)
 
-    def _run_ephemeris_task(self, task_id: str):
+    def refresh_defaults(self, defaults):
+        """Refresh future runs without replacing an explicitly scheduled task."""
+        with self.lock:
+            for task_id, config in defaults.items():
+                task = self.tasks.get(task_id)
+                if task and task_id not in self.scheduled_tasks:
+                    task.parameters = config.get("parameters", {}).copy()
+
+    def _run_ephemeris_task(self, task_id: str, replay: bool = False):
         """Run ephemeris task in background thread"""
         logger.info(f"=== Starting ephemeris task {task_id} ===")
         try:
             task_info = self.tasks[task_id]
-            while not self._ephemeris_data_ready.is_set():
-                if task_info.stop_event.wait(timeout=0.1):
-                    return
             params = task_info.parameters.copy()
             logger.info(f"Task {task_id} parameters: {params}")
 
@@ -723,6 +754,12 @@ class TaskController:
                 logger.debug(f"Task {task_id} converting semi_major_5bytes from hex string: {params['semi_major_5bytes']}")
                 params['semi_major_5bytes'] = bytes.fromhex(params['semi_major_5bytes'])
 
+            if params.pop("data_source", None) == "manual" and not replay:
+                self._repeat_ephemeris(task_info, params, interval)
+                return
+            while not self._ephemeris_data_ready.is_set():
+                if task_info.stop_event.wait(timeout=0.1):
+                    return
             excel_records = self.preloaded_excel_records
             semi_major_map_by_sec = self.preloaded_semi_major_map_by_sec
 
@@ -1076,18 +1113,22 @@ class TaskController:
                 records_by_ts = {rec['ts']: rec for rec in excel_records}
                 last_ts = excel_records[-1]['ts']
 
-                logger.info(f"Task {task_id} will send record matching now+3s each second; last valid target: {last_ts}")
+                replay_records = iter(excel_records) if replay else None
+                logger.info(f"Task {task_id} replay={replay}, last valid target: {last_ts}")
 
                 while not task_info.stop_event.is_set():
-                    # Target ephemeris timestamp: current system time + 3 seconds
-                    now = datetime.now()
-                    target_ts = (now + timedelta(seconds=3)).replace(microsecond=0)
-
-                    if target_ts > last_ts:
-                        logger.info(f"Task {task_id} target {target_ts} exceeds last ephemeris record {last_ts}, stopping")
-                        break
-
-                    rec = records_by_ts.get(target_ts)
+                    if replay_records is not None:
+                        rec = next(replay_records, None)
+                        if rec is None:
+                            break
+                        target_ts = rec["ts"]
+                    else:
+                        target_ts = _ephemeris_target()
+                        if target_ts > last_ts:
+                            if not sent_count:
+                                raise ValueError("星历已过期。请提供当前星历，或仅在仿真时指定 replay=true")
+                            break
+                        rec = records_by_ts.get(target_ts)
                     if rec is None:
                         skipped_count += 1
                         logger.debug(f"Ephemeris task {task_id} no record for target {target_ts} (now+3s), skipping")
@@ -1118,13 +1159,13 @@ class TaskController:
                             sent_count += 1
 
                             if sent_count == 1:
-                                logger.info(f"Task {task_id} FIRST SEND - now={now.strftime('%H:%M:%S')}, target={target_ts}, "
+                                logger.info(f"Task {task_id} FIRST SEND - target={target_ts} UTC, "
                                             f"Pos: ({rec['position_x']}, {rec['position_y']}, {rec['position_z']}), "
                                             f"Vel: ({rec['speed_x']}, {rec['speed_y']}, {rec['speed_z']})")
                             elif sent_count % 10 == 0:
                                 logger.debug(f"Ephemeris task {task_id} sent {sent_count} records, last target: {target_ts}")
                             else:
-                                logger.debug(f"Ephemeris task {task_id} sent record @ {rec['ts']} (now+3s={target_ts})")
+                                logger.debug(f"Ephemeris task {task_id} sent record @ {rec['ts']} (target={target_ts})")
                         except Exception as e:
                             logger.error(f"Error in ephemeris task {task_id} (Excel): {e}")
                             task_info.error_message = str(e)
@@ -1195,29 +1236,21 @@ class TaskController:
                     task_info.status = TaskStatus.STOPPED
                 return
 
-            # Fallback to original behavior if no Excel or TXT data available
-            logger.info(f"Starting ephemeris task {task_id} with interval {interval}s")
-            while not task_info.stop_event.is_set():
-                try:
-                    # Remove data_source parameter as it's not supported by send_satellite_ephemeris
-                    fallback_params = params.copy()
-                    fallback_params.pop('data_source', None)
-                    ephemeris.send_satellite_ephemeris(**fallback_params)
-                    logger.debug(f"Ephemeris task {task_id} sent data")
-                except Exception as e:
-                    logger.error(f"Error in ephemeris task {task_id}: {e}")
-                    task_info.error_message = str(e)
-                    task_info.status = TaskStatus.ERROR
-                    break
-                # Wait for interval or stop signal
-                if task_info.stop_event.wait(timeout=interval):
-                    break
+            if replay:
+                raise ValueError("No ephemeris records available for historical replay")
+            self._repeat_ephemeris(task_info, params, interval)
 
         except Exception as e:
             logger.error(f"Critical error in ephemeris task {task_id}: {e}")
             with self.lock:
                 self.tasks[task_id].error_message = str(e)
                 self.tasks[task_id].status = TaskStatus.ERROR
+
+    def _repeat_ephemeris(self, task_info, params, interval):
+        while not task_info.stop_event.is_set():
+            ephemeris.send_satellite_ephemeris(**params)
+            if task_info.stop_event.wait(timeout=interval):
+                break
 
     def _parse_txt_ephemeris_files(self, orbit_file: str, position_file: str) -> Optional[list]:
         """
@@ -1503,20 +1536,16 @@ class TaskController:
                 if start_integer_seconds is None:
                     start_integer_seconds = int(time.time())
 
-            current_integer_seconds = start_integer_seconds
+            current_us = start_integer_seconds * 1_000_000 + (params.get("decimal_seconds") or 0)
+            step_us = round(interval * 1_000_000)
 
             logger.info(f"Starting TOD broadcast task {task_id} with interval {interval}s (starting from timestamp {start_integer_seconds}, auto-incrementing)")
 
             while not task_info.stop_event.is_set():
                 try:
-                    # Update params with current incremented time
-                    params['integer_seconds'] = current_integer_seconds
-
+                    params["integer_seconds"], params["decimal_seconds"] = divmod(current_us, 1_000_000)
                     tod_broadcast.send_tod_broadcast(**params)
-                    logger.debug(f"TOD broadcast task {task_id} sent data with timestamp {current_integer_seconds}")
-
-                    # Increment time for next iteration
-                    current_integer_seconds += int(interval)
+                    current_us += step_us
 
                 except Exception as e:
                     logger.error(f"Error in TOD broadcast task {task_id}: {e}")
@@ -1600,14 +1629,14 @@ class TaskController:
 
         while not self.scheduler_stop_event.is_set():
             try:
-                current_time = datetime.now()
+                current_time = time.time()
                 tasks_to_start = []
 
                 # Check scheduled tasks
                 with self.lock:
                     for task_id, schedule_info in list(self.scheduled_tasks.items()):
                         scheduled_time = schedule_info.get('scheduled_time')
-                        if scheduled_time and current_time >= scheduled_time:
+                        if scheduled_time and current_time >= scheduled_time.timestamp():
                             tasks_to_start.append(task_id)
                             # Remove from scheduled tasks once triggered
                             del self.scheduled_tasks[task_id]
@@ -1754,7 +1783,7 @@ class TaskController:
                     scheduled_time = datetime.fromisoformat(scheduled_time_str)
 
                     # Only schedule if the time is in the future
-                    if scheduled_time > datetime.now():
+                    if scheduled_time.timestamp() > time.time():
                         task_type = task_config.get('type')
                         parameters = task_config.get('parameters', {})
 

@@ -4,8 +4,10 @@ import struct
 import time
 
 if __package__:
+    from . import smu_reply
     from .runtime_settings import desktop, open_udp
 else:
+    import smu_reply
     from runtime_settings import desktop, open_udp
 
 # Define constants
@@ -109,7 +111,7 @@ def send_ftp_request(file_type=FILE_TYPE_FIRMWARE,
                     file_size=0,
                     oper_type=OPER_TYPE_READ,
                     file_full_path="/example/file/path.bin",
-                    cmd_id=FTP_COMMAND_CODE):
+                    cmd_id=FTP_COMMAND_CODE, *, reply_timeout=0):
     """
     Send FTP file transfer request / 发送FTP文件传输请求
 
@@ -132,10 +134,12 @@ def send_ftp_request(file_type=FILE_TYPE_FIRMWARE,
         file_full_path=file_full_path
     )
 
-    udp_socket, target_address = open_udp(UDP_PORT)
+    message = create_message(packet)
+    if reply_timeout:
+        return smu_reply.exchange(message, smu_reply.FTP_NOTIFICATION_REPLY, reply_timeout)
 
+    udp_socket, target_address = open_udp(UDP_PORT)
     try:
-        message = create_message(packet)
         udp_socket.sendto(message, target_address)
         print(f"Sent FTP request message to {target_address[0]}:{target_address[1]}")
         print(f"File Type: {file_type:02X}, Operation: {oper_type:02X}")
@@ -148,10 +152,11 @@ def send_ftp_request(file_type=FILE_TYPE_FIRMWARE,
     finally:
         udp_socket.close()
 
-def send_firmware_download_request(file_path="/firmware/update.bin", file_size=1024000):
+def send_firmware_download_request(file_path="/firmware/update.bin", file_size=1024000, *, reply_timeout=0):
     """Send firmware package download request / 发送重构包下载请求"""
     print("Sending firmware package download request...")
-    send_ftp_request(
+    return send_ftp_request(
+        reply_timeout=reply_timeout,
         file_type=FILE_TYPE_FIRMWARE,
         sub_file_type=0x00,
         file_size=file_size,

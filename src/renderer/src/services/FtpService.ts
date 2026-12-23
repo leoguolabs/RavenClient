@@ -38,7 +38,6 @@ class FtpService {
    */
   async listFiles(): Promise<FtpFileInfo[]> {
     try {
-      console.log('[FtpService] Starting to call main process FTP service, config:', this.config)
       // 调用主进程的FTP服务
       const files = await window.api.ftp.listFiles(this.config)
       console.log('[FtpService] Raw file list returned from main process:', files)
@@ -69,8 +68,6 @@ class FtpService {
     localPath: string,
     onProgress?: (progress: FtpDownloadProgress) => void
   ): Promise<void> {
-    console.log('[FtpService] Starting download:', { remotePath, localPath, config: this.config })
-
     try {
       // 如果有进度回调，设置事件监听器
       let progressListener: ((event: any, data: any) => void) | null = null
@@ -102,7 +99,7 @@ class FtpService {
         error: errorMessage,
         remotePath,
         localPath,
-        config: this.config,
+        host: this.config.host,
         originalError: error
       })
 

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 
 import struct
-import time
 import sys
 
 if __package__:
+    from . import smu_reply
     from .runtime_settings import open_udp
 else:
+    import smu_reply
     from runtime_settings import open_udp
 
 # Define constants
@@ -19,7 +20,7 @@ SECONDARY_HEADER_FLAG = 0b0  # 1 bit
 APID = 0b00110000011  # 11 bits
 GROUP_FLAG = 0b01  # 2 bits
 SOURCE_SEQ_COUNT = 0x0000  # 14 bits
-COMMAND_CODE = 0x340E  # Example command code
+COMMAND_CODE = 0x340E
 
 # Define a structure for the startPacketUpdateReq
 class StartPacketUpdateReq:
@@ -30,70 +31,28 @@ class StartPacketUpdateReq:
     def to_bytes(self):
         return struct.pack('!H8s', self.cmd_id, self.reserve)
 
-# Calculate CRC16 checksum with two bytes
-def calculate_crc_two_bytes(data):
-    check_sum = 0
-    should_checksum_len = len(data) - 2
+def create_query_message(cmd_id=COMMAND_CODE, reserve_data=None):
+    if reserve_data is None:
+        reserve_data = bytes(8)
+    payload = StartPacketUpdateReq(cmd_id, reserve_data).to_bytes()
+    packet_id = (VERSION << 13) | (TYPE << 12) | (SECONDARY_HEADER_FLAG << 11) | APID
+    sequence = (GROUP_FLAG << 14) | SOURCE_SEQ_COUNT
+    message = struct.pack("!2sHHH", MESSAGE_HEADER, packet_id, sequence, len(payload) - 1) + payload
+    return message + struct.pack("!H", smu_reply.calculate_crc_two_bytes(message))
 
-    # Print the original data in hexadecimal format
-    print("Original Data:", ' '.join(f'{byte:02X}' for byte in data))
 
-    # Process data two bytes at a time
-    i = 2  # Start from the third byte
-    while i < should_checksum_len + 2:
-        if i + 1 < should_checksum_len + 2:
-            word = (data[i] << 8) | data[i + 1]
-        else:
-            word = (data[i] << 8) | 0xAA
-        check_sum += word
-        i += 2
+def query_result(timeout):
+    code = smu_reply.exchange(create_query_message(), smu_reply.UPGRADE_RESULT_REPLY, timeout)
+    # enumReConstructResult is the opposite of enumFTPResult for 0x00 and 0x11.
+    # The board initializes g_ApplyUpdateFromSmcUDPResult to 0x22.
+    state = {0: "success", 0x11: "in_progress", 0xFF: "failed", 0x22: "initial"}.get(code, "unknown")
+    return {"command_id": "0x340F", "result_code": f"0x{code:02X}", "state": state}
 
-    check_sum = ~check_sum & 0xFFFF
-    print(f"Calculated Checksum: {check_sum:04X}")
-
-    return check_sum
 
 def send_upgrade_status_query(cmd_id=COMMAND_CODE, reserve_data=None, verbose=True):
-    """
-    Send upgrade status query message via UDP.
-
-    Args:
-        cmd_id (int): Command ID (default: 0x340E)
-        reserve_data (bytes): Reserved data (default: 8 bytes of null)
-        verbose (bool): Print debug information (default: True)
-
-    Returns:
-        bool: True if message sent successfully, False otherwise
-    """
+    """Preserve the original fire-and-forget API for callers without a reply endpoint."""
     try:
-        # Use default reserve data if not provided
-        if reserve_data is None:
-            reserve_data = b'\x00' * 8  # 8 bytes of reserved null bytes
-
-        # Create an instance of the structure
-        packet = StartPacketUpdateReq(cmd_id=cmd_id, reserve=reserve_data)
-        data_payload = packet.to_bytes()
-
-
-        # Define the message header to be sent
-        data_len = len(data_payload) - 1  # Calculate data length in real-time
-        header = struct.pack('!H', 0xEB90)  # Identifier
-        header += struct.pack('!H', (VERSION << 13) | (TYPE << 12) | (SECONDARY_HEADER_FLAG << 11) | APID)
-        header += struct.pack('!H', (GROUP_FLAG << 14) | SOURCE_SEQ_COUNT)
-        header += struct.pack('!H', data_len)
-
-        if verbose:
-            print(f"Header length (in bytes): {len(header)}")
-
-        # Define the message to be sent
-        message = header + data_payload
-        crc = calculate_crc_two_bytes(message)
-        if verbose:
-            print(f"Calculated CRC: {crc}")
-        message += struct.pack('!H', crc)
-        if verbose:
-            print(f"CRC position (in bytes): {len(message) - 2}-{len(message) - 1}")
-
+        message = create_query_message(cmd_id, reserve_data)
         # Send the message
         udp_socket, target_address = open_udp(UDP_PORT)
         udp_socket.sendto(message, target_address)

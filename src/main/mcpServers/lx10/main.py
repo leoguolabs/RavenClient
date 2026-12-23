@@ -63,11 +63,11 @@ async def serve(protocol_output: TextIO) -> None:
         return stopped
 
     def start_services() -> None:
+        if runtime.ftp_server and not runtime.ftp_server.start_server():
+            raise RuntimeError(f"FTP restart failed: {runtime.ftp_server.last_error}")
         runtime._initialize_default_tasks()
         runtime.task_controller.load_scheduled_tasks_from_config()
         runtime.task_controller._start_scheduler()
-        if runtime.ftp_server:
-            runtime.ftp_server.start_server()
 
     service_tools = {
         "satellite_mcp_status": "Return the local LX10 stdio process status, data directory, and FTP status.",

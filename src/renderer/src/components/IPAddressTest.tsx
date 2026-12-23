@@ -41,8 +41,8 @@ const IPAddressTest: FC = () => {
   }
 
   const handleGetFTPConfig = () => {
-    const ftpConfig = ipAddressService.getFTPConfig()
-    console.log('当前FTP配置:', ftpConfig)
+    const { host, port, remotePath } = ipAddressService.getFTPConfig()
+    const ftpConfig = { host, port, remotePath }
     alert(`当前FTP配置:\n${JSON.stringify(ftpConfig, null, 2)}`)
   }
 

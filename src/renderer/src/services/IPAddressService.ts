@@ -176,8 +176,11 @@ class IPAddressService {
   ) {
     const profile = store.getState().mcp.servers.find((server) => server.id === LX10_MCP_SERVER_ID)?.env
     const localFtp = profile?.RAVEN_LX10_FTP_BIND_IP ? profile : undefined
+    const bind = localFtp?.RAVEN_LX10_FTP_BIND_IP
+    // A wildcard listener is reachable from this desktop via loopback.
+    const host = bind === '0.0.0.0' ? '127.0.0.1' : bind === '::' ? '::1' : this.getCurrentIP()
     return {
-      host: this.getCurrentIP(),
+      host,
       port: Number(localFtp?.RAVEN_LX10_FTP_PORT) || port,
       username: localFtp?.RAVEN_LX10_FTP_USERNAME || username,
       password: localFtp?.RAVEN_LX10_FTP_PASSWORD || password,

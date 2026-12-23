@@ -14,8 +14,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import {
   StreamableHTTPClientTransport,
   type StreamableHTTPClientTransportOptions
-} from '@modelcontextprotocol/sdk/client/streamableHttp'
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory'
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import {
   CancelledNotificationSchema,
   type GetPromptResult,
@@ -27,6 +27,7 @@ import {
   ToolListChangedNotificationSchema
 } from '@modelcontextprotocol/sdk/types.js'
 import { nanoid } from '@reduxjs/toolkit'
+import { LX10_PACKAGE_ID } from '@shared/mcpCatalog'
 import type { GetResourceResponse, MCPCallToolResponse, MCPPrompt, MCPResource, MCPServer, MCPTool } from '@types'
 import { app, net } from 'electron'
 import { EventEmitter } from 'events'
@@ -80,6 +81,7 @@ function withCache<T extends unknown[], R>(
 }
 
 class McpService {
+  private lx10Clients = new WeakSet<Client>()
   private clients: Map<string, Client> = new Map()
   private pendingClients: Map<string, Promise<Client>> = new Map()
   private dxtService = new DxtService()
@@ -118,6 +120,12 @@ class McpService {
         })
       )
       .digest('hex')
+  }
+
+  private getLx10Client = () => {
+    const active = [...this.clients.values()].filter((client) => this.lx10Clients.has(client))
+    if (active.length > 1) throw new Error('检测到多个本机 LX10 实例，请仅保留目标实例')
+    return active[0]
   }
 
   async initClient(server: MCPServer): Promise<Client> {
@@ -193,7 +201,7 @@ class McpService {
             logger.debug(`Using in-memory transport for server: ${server.name}`)
             const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
             // start the in-memory server with the given name and environment variables
-            const inMemoryServer = createInMemoryMCPServer(server.name, args, server.env || {})
+            const inMemoryServer = createInMemoryMCPServer(server.name, args, server.env || {}, this.getLx10Client)
             try {
               await inMemoryServer.connect(serverTransport)
               logger.debug(`In-memory server started: ${server.name}`)
@@ -397,6 +405,7 @@ class McpService {
           }
 
           // Store the new client in the cache
+          if (server.managedPackageId === LX10_PACKAGE_ID) this.lx10Clients.add(client)
           this.clients.set(serverKey, client)
 
           // Set up notification handlers

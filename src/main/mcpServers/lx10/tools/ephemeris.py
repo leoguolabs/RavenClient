@@ -20,9 +20,9 @@ import struct
 import time
 
 if __package__:
-    from .runtime_settings import open_udp
+    from .runtime_settings import BEIDOU_EPOCH_DIFF, open_udp
 else:
-    from runtime_settings import open_udp
+    from runtime_settings import BEIDOU_EPOCH_DIFF, open_udp
 
 # Define constants
 UDP_PORT = 10030
@@ -68,7 +68,7 @@ class DataPayload:
         if self.time_seconds is not None:
             time_seconds = self.time_seconds
         else:
-            time_seconds = int(time.time() + 3 - time.mktime(time.strptime('2006-01-01 00:00:00', '%Y-%m-%d %H:%M:%S')))
+            time_seconds = int(time.time() + 3 - BEIDOU_EPOCH_DIFF)
 
         if self.time_decimal is not None:
             time_decimal = self.time_decimal
@@ -215,12 +215,12 @@ def send_satellite_ephemeris(cmd_id=COMMAND_CODE, local_or_neighbour=0x55, sat_i
             while True:
                 message = create_message(payload)
                 udp_socket.sendto(message, target_address)
-                print(f"Sent satellite {sat_id} ephemeris with time_seconds {int(time.time() - time.mktime(time.strptime('2006-01-01 00:00:00', '%Y-%m-%d %H:%M:%S')))} to {target_address[0]}:{target_address[1]}")
+                print(f"Sent satellite {sat_id} ephemeris to {target_address[0]}:{target_address[1]}")
                 time.sleep(interval)
         else:
             message = create_message(payload)
             udp_socket.sendto(message, target_address)
-            print(f"Sent satellite {sat_id} ephemeris with time_seconds {int(time.time() - time.mktime(time.strptime('2006-01-01 00:00:00', '%Y-%m-%d %H:%M:%S')))} to {target_address[0]}:{target_address[1]}")
+            print(f"Sent satellite {sat_id} ephemeris to {target_address[0]}:{target_address[1]}")
     except KeyboardInterrupt:
         print("Stopped sending messages.")
     finally:

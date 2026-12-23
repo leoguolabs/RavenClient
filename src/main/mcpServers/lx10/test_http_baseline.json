@@ -1,0 +1,400 @@
+{
+  "datagrams": {
+    "query_ftp_transfer_result": {
+      "arguments": {},
+      "sha256": "513a4829c7dad817a489c0f86b315ad053814c5dbc596d74a1318fd1644d7347",
+      "size": 13
+    },
+    "query_upgrade_status": {
+      "arguments": {
+        "random_string": "test"
+      },
+      "sha256": "864886186ee4f7452ac6aa4b6934019b5431be644d1d4d3135eff7a3de73319e",
+      "size": 20
+    },
+    "request_file_recollection": {
+      "arguments": {
+        "file_name": "test.bin"
+      },
+      "sha256": "bc58f52f3ce595939e9b561140eda0f19ee994e177d0e405daf2efbf1f615213",
+      "size": 268
+    },
+    "send_firmware_download_request": {
+      "arguments": {
+        "file_path": "/firmware/test.bin",
+        "file_size": 1048832
+      },
+      "sha256": "cd79cb9d55fe3a656322d551fcab0c9657f05887f25221b899391356245da133",
+      "size": 148
+    },
+    "send_gnss_navigation_parameters": {
+      "arguments": {
+        "af2": -356
+      },
+      "sha256": "aa018da603d1fd1295df142b525e814da3c2e072fa8e2a672ec8178b6b55a94c",
+      "size": 34
+    },
+    "send_satellite_ephemeris": {
+      "arguments": {
+        "cell_id": "1234567890",
+        "position_x": -15555
+      },
+      "sha256": "21dccf8a83f08eebf845592a45d3971c5411221aec75b5c1320e1da22a303a98",
+      "size": 76
+    },
+    "send_satellite_quaternion": {
+      "arguments": {
+        "angular_velocity_wy": 0.125
+      },
+      "sha256": "eb22075910c6357ddee4257f2b67eaa16b1869f392920e70fe071a652f87d380",
+      "size": 48
+    },
+    "send_tod_broadcast": {
+      "arguments": {
+        "integer_seconds": 1234567890
+      },
+      "sha256": "e4d49837cefe1ba0d44fe5dba36108a9b3d5c3ae8381b3b0445c8f3ad45aead4",
+      "size": 39
+    },
+    "set_file_priority": {
+      "arguments": {
+        "remote_sensing_file": 4
+      },
+      "sha256": "20073e0588d63ea3945227b44cf9bfc79bb1e62dab5b59ef29e5a326019b49e2",
+      "size": 18
+    },
+    "start_satellite_upgrade": {
+      "arguments": {
+        "version": "fixture"
+      },
+      "sha256": "d5564c762c8b2740171412517e7944416b5d113353483020c415ff8d3a506a41",
+      "size": 52
+    },
+    "trigger_plm_forward_file_test": {
+      "arguments": {
+        "file_name": "board.log"
+      },
+      "sha256": "d710d142bb43dc6b2051e244f7f4ee611cedbca32ebe9446055fc634d633b62c",
+      "size": 78
+    },
+    "trigger_plm_send_file_test": {
+      "arguments": {
+        "file_path": "/tmp/oam/log/board.log"
+      },
+      "sha256": "28ba372ca9621c2f441df8212f25fd53124e332af77185c61a48992c6ed46505",
+      "size": 78
+    }
+  },
+  "source": "lx10-oam master_lx10 745f5fa",
+  "timezone": "UTC",
+  "tools": {
+    "cancel_scheduled_task": {
+      "properties": {
+        "task_id": "string"
+      },
+      "required": ["task_id"]
+    },
+    "collect_all_logs_async": {
+      "properties": {
+        "current_time": "string",
+        "output_dir": "string",
+        "project_code": "string",
+        "sftp_password": "string",
+        "sftp_username": "string"
+      },
+      "required": ["current_time"]
+    },
+    "collect_logs_by_hardware_async": {
+      "properties": {
+        "current_time": "string",
+        "environment_info": "string",
+        "hardware_list": "array",
+        "issue_description": "string",
+        "output_dir": "string",
+        "project_code": "string",
+        "service_name": "string",
+        "sftp_password": "string",
+        "sftp_username": "string"
+      },
+      "required": ["hardware_list", "current_time", "issue_description", "environment_info", "service_name"]
+    },
+    "collect_logs_by_software_async": {
+      "properties": {
+        "current_time": "string",
+        "environment_info": "string",
+        "issue_description": "string",
+        "output_dir": "string",
+        "project_code": "string",
+        "service_name": "string",
+        "sftp_password": "string",
+        "sftp_username": "string",
+        "software_list": "array"
+      },
+      "required": ["software_list", "current_time", "issue_description", "environment_info", "service_name"]
+    },
+    "execute_python_code": {
+      "properties": {
+        "allow_imports": "boolean",
+        "code": "string",
+        "timeout": "number"
+      }
+    },
+    "generate_lx10_config": {
+      "properties": {
+        "core_network_mode": "string",
+        "duration_minutes": "integer",
+        "dvb_antenna_in_use": "integer",
+        "gateway_altitude": "number",
+        "gateway_latitude": "number",
+        "gateway_longitude": "number",
+        "gaze_wave_positions": "array",
+        "ka_bypass_ch1_mode": "integer",
+        "ka_bypass_ch2_mode": "integer",
+        "ka_bypass_ch3_mode": "integer",
+        "ka_bypass_ch4_mode": "integer",
+        "ka_bypass_tx_ch1_to_rx": "integer",
+        "ka_bypass_tx_ch2_to_rx": "integer",
+        "ka_bypass_tx_ch3_to_rx": "integer",
+        "ka_bypass_tx_ch4_to_rx": "integer",
+        "ldpc_ip_test_mode": "integer",
+        "multi_task_work_modes": "array",
+        "nav_message_enable": "boolean",
+        "polar_algo_select": "integer",
+        "satellite_sideways_angle": "number",
+        "starlink_signal_strength_threshold": "integer",
+        "starlink_signal_strength_threshold2": "integer",
+        "start_time_offset": "integer",
+        "task_count": "integer",
+        "verbose": "boolean",
+        "work_modes": "array"
+      }
+    },
+    "generate_lx10_config_custom_multi": {
+      "properties": {
+        "auto_chain": "boolean",
+        "base_start_utc": "string",
+        "chain_gap_minutes": "number",
+        "defaults": "object",
+        "output_path": "string",
+        "tasks": "array",
+        "verbose": "boolean"
+      },
+      "required": ["tasks"]
+    },
+    "generate_lx10_config_custom_start": {
+      "properties": {
+        "core_network_mode": "string",
+        "duration_minutes": "integer",
+        "dvb_antenna_in_use": "integer",
+        "gateway_altitude": "number",
+        "gateway_latitude": "number",
+        "gateway_longitude": "number",
+        "gaze_wave_positions": "array",
+        "ldpc_ip_test_mode": "integer",
+        "nav_message_enable": "boolean",
+        "polar_algo_select": "integer",
+        "satellite_sideways_angle": "number",
+        "starlink_signal_strength_threshold": "integer",
+        "starlink_signal_strength_threshold2": "integer",
+        "start_time_utc": "string",
+        "verbose": "boolean",
+        "work_modes": "array"
+      },
+      "required": ["start_time_utc"]
+    },
+    "get_log_components_info": {
+      "properties": {}
+    },
+    "get_simulation_defaults": {
+      "properties": {
+        "random_string": "string"
+      },
+      "required": ["random_string"]
+    },
+    "get_task_status": {
+      "properties": {
+        "task_id": "string"
+      },
+      "required": ["task_id"]
+    },
+    "get_version_info": {
+      "properties": {}
+    },
+    "list_background_tasks": {
+      "properties": {
+        "random_string": "string"
+      },
+      "required": ["random_string"]
+    },
+    "list_scheduled_tasks": {
+      "properties": {
+        "random_string": "string"
+      },
+      "required": ["random_string"]
+    },
+    "query_upgrade_status": {
+      "properties": {
+        "random_string": "string"
+      },
+      "required": ["random_string"]
+    },
+    "request_file_recollection": {
+      "properties": {
+        "file_name": "string"
+      }
+    },
+    "role_process_admin": {
+      "properties": {
+        "action": "string",
+        "server_id": "string"
+      },
+      "required": ["server_id", "action"]
+    },
+    "satellite_health_check": {
+      "properties": {
+        "target_ip": "string",
+        "target_port": "integer"
+      }
+    },
+    "schedule_background_task": {
+      "properties": {
+        "parameters": "object",
+        "scheduled_time": "string",
+        "task_id": "string",
+        "task_type": "string"
+      },
+      "required": ["task_id", "task_type", "scheduled_time"]
+    },
+    "send_fading_slide_trigger_mode": {
+      "properties": {
+        "mode": "integer"
+      },
+      "required": ["mode"]
+    },
+    "send_firmware_download_request": {
+      "properties": {
+        "file_path": "string",
+        "file_size": "integer"
+      }
+    },
+    "send_gnss_navigation_parameters": {
+      "properties": {
+        "af0": "integer",
+        "af1": "integer",
+        "af2": "integer",
+        "alpha0": "integer",
+        "alpha1": "integer",
+        "alpha2": "integer",
+        "alpha3": "integer",
+        "beta0": "integer",
+        "beta1": "integer",
+        "beta2": "integer",
+        "beta3": "integer",
+        "cmd_id": "integer",
+        "continuous_send": "boolean",
+        "interval": "number",
+        "toc": "integer"
+      }
+    },
+    "send_satellite_ephemeris": {
+      "properties": {
+        "ascending_longitude": "integer",
+        "cell_id": "string",
+        "continuous_send": "boolean",
+        "eccentricity": "integer",
+        "inclination": "integer",
+        "interval": "number",
+        "local_or_neighbour": "integer",
+        "mean_anomaly": "integer",
+        "perigee_argument": "integer",
+        "position_x": "integer",
+        "position_y": "integer",
+        "position_z": "integer",
+        "sat_id": "integer",
+        "semi_major_5bytes": "string",
+        "speed_x": "integer",
+        "speed_y": "integer",
+        "speed_z": "integer",
+        "valid": "integer"
+      }
+    },
+    "send_satellite_quaternion": {
+      "properties": {
+        "angular_velocity_wx": "number",
+        "angular_velocity_wy": "number",
+        "angular_velocity_wz": "number",
+        "continuous_send": "boolean",
+        "interval": "number",
+        "padding": "integer",
+        "quaternion_q0": "integer",
+        "quaternion_q1": "integer",
+        "quaternion_q2": "integer",
+        "quaternion_q3": "integer",
+        "time_subseconds": "integer",
+        "validity": "integer"
+      }
+    },
+    "send_tod_broadcast": {
+      "properties": {
+        "cmd_id": "integer",
+        "decimal_seconds": "integer",
+        "integer_seconds": "integer"
+      }
+    },
+    "set_file_priority": {
+      "properties": {
+        "file_type": "string",
+        "priority_level": "integer"
+      }
+    },
+    "start_background_task": {
+      "properties": {
+        "task_id": "string"
+      },
+      "required": ["task_id"]
+    },
+    "start_satellite_upgrade": {
+      "properties": {
+        "version": "string"
+      }
+    },
+    "stop_all_background_tasks": {
+      "properties": {
+        "random_string": "string"
+      },
+      "required": ["random_string"]
+    },
+    "stop_background_task": {
+      "properties": {
+        "task_id": "string"
+      },
+      "required": ["task_id"]
+    },
+    "trigger_plm_forward_file_test": {
+      "properties": {
+        "file_name": "string",
+        "file_type": "integer",
+        "target_ip": "string"
+      }
+    },
+    "trigger_plm_send_file_test": {
+      "properties": {
+        "file_path": "string"
+      },
+      "required": ["file_path"]
+    },
+    "update_simulation_defaults": {
+      "properties": {
+        "auto_start_tasks": "object",
+        "create_missing_tasks": "boolean"
+      },
+      "required": ["auto_start_tasks"]
+    },
+    "verify_lx10_config": {
+      "properties": {
+        "file_path": "string"
+      }
+    }
+  },
+  "unix_time": 1800000000
+}

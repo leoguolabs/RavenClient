@@ -7,6 +7,15 @@ import {
   type McpCatalogRelease
 } from '@shared/mcpCatalog'
 
+export const fileTransferMcpReference: MCPServer = {
+  id: 'raven-file-transfer',
+  name: '@raven/file-transfer',
+  type: 'inMemory',
+  description: '文件传输服务：支持通过 HTTP GET 下载文件到本地，以及将升级包放入本机 LX10 FTP 目录。',
+  isActive: true,
+  provider: 'GalaxySpace'
+}
+
 export const lx10McpReference: MCPServer = {
   id: LX10_MCP_SERVER_ID,
   managedPackageId: LX10_PACKAGE_ID,

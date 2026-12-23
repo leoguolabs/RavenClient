@@ -4,9 +4,9 @@ import struct
 import time
 
 if __package__:
-    from .runtime_settings import open_udp
+    from .runtime_settings import BEIDOU_EPOCH_DIFF, open_udp
 else:
-    from runtime_settings import open_udp
+    from runtime_settings import BEIDOU_EPOCH_DIFF, open_udp
 
 # Define constants
 UDP_PORT = 10030
@@ -126,7 +126,7 @@ def send_satellite_quaternion(command_code=COMMAND_CODE, time_subseconds=0x1234,
                 # Create payload with current timestamp
                 payload = DataPayload(
                     command_code=command_code,
-                    time_seconds=int(time.time() - time.mktime(time.strptime('2006-01-01 00:00:00', '%Y-%m-%d %H:%M:%S'))),
+                    time_seconds=int(time.time() - BEIDOU_EPOCH_DIFF),
                     time_subseconds=time_subseconds,
                     validity=validity,
                     quaternion_q0=quaternion_q0,
@@ -147,7 +147,7 @@ def send_satellite_quaternion(command_code=COMMAND_CODE, time_subseconds=0x1234,
             # Single send
             payload = DataPayload(
                 command_code=command_code,
-                time_seconds=int(time.time() - time.mktime(time.strptime('2006-01-01 00:00:00', '%Y-%m-%d %H:%M:%S'))),
+                time_seconds=int(time.time() - BEIDOU_EPOCH_DIFF),
                 time_subseconds=time_subseconds,
                 validity=validity,
                 quaternion_q0=quaternion_q0,

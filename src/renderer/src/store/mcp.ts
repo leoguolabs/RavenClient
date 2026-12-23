@@ -1,6 +1,6 @@
 import { loggerService } from '@logger'
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit'
-import { catalogServer } from '@renderer/services/managedMcpServers'
+import { catalogServer, fileTransferMcpReference } from '@renderer/services/managedMcpServers'
 import type { MCPConfig, MCPServer } from '@renderer/types'
 import { LX10_MCP_SERVER_ID, type McpCatalogRelease } from '@shared/mcpCatalog'
 
@@ -159,14 +159,7 @@ export const builtinMCPServers: MCPServer[] = [
   //   isActive: false,
   //   provider: 'CherryAI'
   // },
-  {
-    id: 'raven-file-transfer',
-    name: '@raven/file-transfer',
-    type: 'inMemory',
-    description: '文件传输服务：支持通过 HTTP GET 下载文件到本地，以及通过 FTP 上传文件到远程服务器（如升级包部署）。',
-    isActive: true,
-    provider: 'GalaxySpace'
-  }
+  fileTransferMcpReference
 ]
 
 /**

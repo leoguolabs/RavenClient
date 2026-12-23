@@ -13,6 +13,8 @@ else:
 UDP_PORT = 10030
 INTERFACE_INDEX = 0
 COMMAND_CODE = 0x0812
+PRIORITY_FIELDS = ("digital_process_log", "remote_sensing_file", "spectrum_noise_file",
+                   "history_telemetry", "feedlink_telemetry")
 
 # Header constants
 VERSION = 0b000

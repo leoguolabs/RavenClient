@@ -33,6 +33,21 @@ from tools import (
     board_access,
 )
 
+
+def reply_timeout(arguments):
+    timeout = arguments.get("reply_timeout", 0)
+    if type(timeout) not in (int, float) or not 0 <= timeout <= 300:
+        raise ValueError("reply_timeout must be a number between 0 and 300 seconds")
+    return timeout
+
+
+def log_output_directory(arguments):
+    path = arguments.get("output_dir")
+    if not path or path == "/opt/soft/Satellite_McpServer/ftp_data/logs":
+        return str(runtime_settings.data_path("ftp_data", "logs"))
+    return path
+
+
 def setup_logging():
     """Setup logging configuration with both file and console output"""
     # Create logs directory if it doesn't exist
@@ -122,6 +137,7 @@ class Lx10ToolService:
             'cancel_scheduled_task': self._tool_cancel_scheduled_task,
             'list_scheduled_tasks': self._tool_list_scheduled_tasks,
             'get_ftp_server_status': self._tool_get_ftp_server_status,
+            'list_ftp_files': self._tool_list_ftp_files,
             'send_firmware_download_request': self._tool_send_firmware_download_request,
             'trigger_plm_send_file_test': self._tool_trigger_plm_send_file_test,
             'trigger_plm_forward_file_test': self._tool_trigger_plm_forward_file_test,
@@ -146,6 +162,22 @@ class Lx10ToolService:
         result = await tool_map[tool_name](arguments)
         return [{"type": content.type, "text": content.text} for content in result]
 
+    def _start_continuous_send(self, task_type, arguments):
+        """Keep the stdio event loop available for stop, status and shutdown."""
+        task_id = f"continuous_{task_type}"
+        parameters = arguments.copy()
+        if task_type == "ephemeris":
+            parameters["data_source"] = "manual"
+        if not self.task_controller.create_task(task_id, task_type, parameters, replace_stopped=True):
+            raise ValueError(f"Stop the existing task {task_id} before starting it again")
+        if not self.task_controller.start_task(task_id):
+            raise ValueError(f"Could not start {task_id}, check the interval")
+        return [TextContent(type="text", text=json.dumps({
+            "status": "success", "task_id": task_id, "arguments": arguments,
+            "message": "Continuous task started. Use stop_background_task to stop it.",
+            "timestamp": time.time(),
+        }))]
+
     async def _tool_send_satellite_ephemeris(self, arguments: Dict[str, Any]) -> List[TextContent]:
         """Send satellite ephemeris data to the base station payload"""
         try:
@@ -162,7 +194,9 @@ class Lx10ToolService:
                 hex_str = processed_args['semi_major_5bytes']
                 processed_args['semi_major_5bytes'] = bytes.fromhex(hex_str)
 
-            result = ephemeris.send_satellite_ephemeris(**processed_args)
+            if arguments.get("continuous_send"):
+                return self._start_continuous_send("ephemeris", arguments)
+            ephemeris.send_satellite_ephemeris(**processed_args)
 
             return [TextContent(type="text", text=json.dumps({
                 'status': 'success',
@@ -180,7 +214,9 @@ class Lx10ToolService:
     async def _tool_send_satellite_quaternion(self, arguments: Dict[str, Any]) -> List[TextContent]:
         """Send satellite quaternion attitude data"""
         try:
-            result = quaternion.send_satellite_quaternion(**arguments)
+            if arguments.get("continuous_send"):
+                return self._start_continuous_send("quaternion", arguments)
+            quaternion.send_satellite_quaternion(**arguments)
 
             return [TextContent(type="text", text=json.dumps({
                 'status': 'success',
@@ -217,12 +253,24 @@ class Lx10ToolService:
     async def _tool_set_file_priority(self, arguments: Dict[str, Any]) -> List[TextContent]:
         """Set file download priority configuration"""
         try:
-            result = file_priority.send_file_priority_request(**arguments)
+            priorities = arguments.copy()
+            if "file_type" in priorities or "priority_level" in priorities:
+                file_type = priorities.pop("file_type", "data")
+                level = priorities.pop("priority_level", 1)
+                # The old schema used "data" as the default, with the default packet unchanged.
+                field = "digital_process_log" if file_type == "data" else file_type
+                if field not in file_priority.PRIORITY_FIELDS or field in priorities:
+                    raise ValueError("Choose one unambiguous file priority field")
+                priorities[field] = level
+            for field in file_priority.PRIORITY_FIELDS:
+                if field in priorities and (type(priorities[field]) is not int or not 1 <= priorities[field] <= 5):
+                    raise ValueError(f"{field} must be an integer from 1 to 5")
+            result = file_priority.send_file_priority_request(**priorities)
 
             return [TextContent(type="text", text=json.dumps({
                 'status': 'success' if result else 'error',
-                'message': 'File priority configuration sent successfully',
-                'priorities': arguments,
+                'message': 'File priority configuration sent' if result else 'File priority request failed',
+                'priorities': priorities,
                 'timestamp': time.time()
             }, indent=2))]
         except Exception as e:
@@ -240,7 +288,8 @@ class Lx10ToolService:
 
             return [TextContent(type="text", text=json.dumps({
                 'status': 'success',
-                'message': f'Upgrade started with version: {version}',
+                'message': f'Upgrade request sent for version: {version}',
+                'request_sent': True,
                 'version': version,
                 'timestamp': time.time()
             }, indent=2))]
@@ -252,21 +301,24 @@ class Lx10ToolService:
             }, indent=2))]
 
     async def _tool_query_upgrade_status(self, arguments: Dict[str, Any]) -> List[TextContent]:
-        """Query satellite upgrade status"""
+        """Optionally wait for the 340F status on the configured SMU reply port."""
+        result = {"request_sent": False, "response_received": False, "upgrade_status": None}
         try:
-            result = upgrade_status.send_upgrade_status_query()
-
-            return [TextContent(type="text", text=json.dumps({
-                'status': 'success' if result else 'error',
-                'message': 'Upgrade status query sent successfully',
-                'timestamp': time.time()
-            }, indent=2))]
-        except Exception as e:
-            return [TextContent(type="text", text=json.dumps({
-                'status': 'error',
-                'message': f'Failed to query upgrade status: {str(e)}',
-                'timestamp': time.time()
-            }, indent=2))]
+            timeout = reply_timeout(arguments)
+            if timeout:
+                status = await asyncio.to_thread(upgrade_status.query_result, timeout)
+                result.update(request_sent=True, response_received=True, upgrade_status=status,
+                              status="success", message=f"基站重构状态为 {status['state']}，返回码 {status['result_code']}")
+            elif upgrade_status.send_upgrade_status_query():
+                result.update(request_sent=True, status="success", message="已发送升级状态查询，未等待基站应答")
+            else:
+                result.update(status="error", message="升级状态查询发送失败")
+        except TimeoutError as error:
+            result.update(status="error", request_sent=True, message=str(error))
+        except (OSError, ValueError) as error:
+            result.update(status="error", message=str(error))
+        result["timestamp"] = time.time()
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
 
     async def _tool_send_tod_broadcast(self, arguments: Dict[str, Any]) -> List[TextContent]:
         """Send Time of Date broadcast message"""
@@ -310,7 +362,9 @@ class Lx10ToolService:
     async def _tool_send_gnss_navigation_parameters(self, arguments: Dict[str, Any]) -> List[TextContent]:
         """Send GNSS navigation parameters"""
         try:
-            result = navigation.send_gnss_navigation_parameters(**arguments)
+            if arguments.get("continuous_send"):
+                return self._start_continuous_send("navigation", arguments)
+            navigation.send_gnss_navigation_parameters(**arguments)
 
             return [TextContent(type="text", text=json.dumps({
                 'status': 'success',
@@ -360,7 +414,10 @@ class Lx10ToolService:
                     'timestamp': time.time()
                 }, indent=2))]
 
-            success = self.task_controller.start_task(task_id)
+            replay = arguments.get("replay", False)
+            if not isinstance(replay, bool):
+                raise ValueError("replay must be a boolean")
+            success = self.task_controller.start_task(task_id, replay=replay)
 
             return [TextContent(type="text", text=json.dumps({
                 'status': 'success' if success else 'error',
@@ -587,7 +644,7 @@ class Lx10ToolService:
                     'timestamp': time.time()
                 }, indent=2))]
 
-            if scheduled_time <= datetime.now():
+            if scheduled_time.timestamp() <= time.time():
                 return [TextContent(type="text", text=json.dumps({
                     'status': 'error',
                     'message': 'scheduled_time must be in the future',
@@ -674,30 +731,29 @@ class Lx10ToolService:
             }, indent=2))]
 
     async def _tool_send_firmware_download_request(self, arguments: Dict[str, Any]) -> List[TextContent]:
-        """Send firmware package download request"""
+        """The 01BF response only confirms whether the board accepted the notification."""
+        result = {"request_sent": False, "response_received": False, "accepted": None}
         try:
-            file_path = arguments.get('file_path', '/firmware/update.bin')
-            file_size = arguments.get('file_size', 1024000)
-
-            ftp_request.send_firmware_download_request(
-                file_path=file_path,
-                file_size=file_size
+            if not self.ftp_server:
+                raise ValueError("Configure RAVEN_LX10_FTP_BIND_IP and the workstation FTP account first")
+            file_path = arguments.get("file_path", "/firmware/update.bin")
+            file_size = self.ftp_server.firmware_size(file_path, arguments.get("file_size"))
+            result.update(file_type="0xFF (firmware)", file_path=file_path, file_size=file_size)
+            code = await asyncio.to_thread(
+                ftp_request.send_firmware_download_request, file_path, file_size, reply_timeout=reply_timeout(arguments)
             )
-
-            return [TextContent(type="text", text=json.dumps({
-                'status': 'success',
-                'message': '重构包下载请求发送成功',
-                'file_type': '0xFF (firmware)',
-                'file_path': file_path,
-                'file_size': file_size,
-                'timestamp': time.time()
-            }, indent=2))]
-        except Exception as e:
-            return [TextContent(type="text", text=json.dumps({
-                'status': 'error',
-                'message': f'重构包下载请求发送失败: {str(e)}',
-                'timestamp': time.time()
-            }, indent=2))]
+            result.update(request_sent=True, status="success",
+                          message="已发送下载请求，请用 query_ftp_transfer_result 确认基站传输结果")
+            if code is not None:
+                result.update(response_received=True, accepted=code == 0, result_code=f"0x{code:02X}")
+                if code != 0:
+                    result.update(status="error", message="基站拒绝了下载请求")
+        except TimeoutError as error:
+            result.update(status="error", request_sent=True, message=f"{error}。受理状态未知，请先核对传输情况")
+        except (OSError, ValueError) as error:
+            result.update(status="error", message=f"重构包下载请求发送失败: {error}")
+        result["timestamp"] = time.time()
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
 
     async def _tool_trigger_plm_send_file_test(self, arguments: Dict[str, Any]) -> List[TextContent]:
         """Trigger OAM to send an existing local test file to PLM"""
@@ -759,6 +815,26 @@ class Lx10ToolService:
                 'traceback': traceback.format_exc(),
                 'timestamp': time.time()
             }, indent=2, ensure_ascii=False))]
+
+    async def _tool_list_ftp_files(self, arguments: Dict[str, Any]) -> List[TextContent]:
+        try:
+            if not self.ftp_server:
+                raise ValueError("Workstation FTP is not configured")
+            path = arguments.get("path", "/firmware")
+            directory = self.ftp_server.resolve_path(path)
+            entries = []
+            for item in sorted(directory.iterdir()):
+                if item.is_symlink() or item.name.startswith("."):
+                    continue
+                entries.append({
+                    "file_path": f"{path.rstrip('/')}/{item.name}",
+                    "is_directory": item.is_dir(),
+                    "file_size": item.stat().st_size if item.is_file() else None,
+                })
+            result = {"status": "success", "running": self.ftp_server.running, "entries": entries}
+        except (OSError, ValueError) as error:
+            result = {"status": "error", "message": str(error)}
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
 
     async def _tool_get_ftp_server_status(self, arguments: Dict[str, Any]) -> List[TextContent]:
         """Get FTP server status"""
@@ -1842,7 +1918,7 @@ class Lx10ToolService:
             service_name = arguments.get('service_name')
             sftp_username = arguments.get('sftp_username')
             sftp_password = arguments.get('sftp_password')
-            output_dir = arguments.get('output_dir', str(runtime_settings.data_path('ftp_data', 'logs')) if runtime_settings.desktop() else '/opt/soft/Satellite_McpServer/ftp_data/logs')
+            output_dir = log_output_directory(arguments)
             project_code = arguments.get('project_code', 'oam_lx10')
 
             # Validate required parameters
@@ -1946,7 +2022,7 @@ class Lx10ToolService:
             service_name = arguments.get('service_name')
             sftp_username = arguments.get('sftp_username')
             sftp_password = arguments.get('sftp_password')
-            output_dir = arguments.get('output_dir', str(runtime_settings.data_path('ftp_data', 'logs')) if runtime_settings.desktop() else '/opt/soft/Satellite_McpServer/ftp_data/logs')
+            output_dir = log_output_directory(arguments)
             project_code = arguments.get('project_code', 'oam_lx10')
 
             # Validate required parameters
@@ -2042,7 +2118,7 @@ class Lx10ToolService:
             current_time = arguments.get('current_time')
             sftp_username = arguments.get('sftp_username')
             sftp_password = arguments.get('sftp_password')
-            output_dir = arguments.get('output_dir', str(runtime_settings.data_path('ftp_data', 'logs')) if runtime_settings.desktop() else '/opt/soft/Satellite_McpServer/ftp_data/logs')
+            output_dir = log_output_directory(arguments)
             project_code = arguments.get('project_code', 'oam_lx10')
 
             # Validate required parameters
@@ -2135,10 +2211,13 @@ class Lx10ToolService:
             updates_tasks = arguments.get('auto_start_tasks')  # dict or None
             create_missing_tasks = arguments.get('create_missing_tasks', True)
 
-            if updates_tasks is None:
+            if not isinstance(updates_tasks, dict) or any(
+                not isinstance(update, dict) or not isinstance(update.get("parameters", {}), dict)
+                for update in updates_tasks.values()
+            ):
                 return [TextContent(type="text", text=json.dumps({
                     'status': 'error',
-                    'message': 'No updates provided. Specify auto_start_tasks',
+                    'message': 'Specify auto_start_tasks with a configuration object per task and object parameters',
                     'timestamp': time.time()
                 }, indent=2))]
 
@@ -2179,6 +2258,7 @@ class Lx10ToolService:
             with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(config, f, indent=2, ensure_ascii=False)
             os.replace(tmp_path, config_path)
+            self.task_controller.refresh_defaults({key: current_tasks[key] for key in updates_tasks if key in current_tasks})
 
             return [TextContent(type="text", text=json.dumps({
                 'status': 'success',
@@ -2223,6 +2303,7 @@ class Lx10ToolService:
                     'get_task_status',
                     'stop_all_background_tasks',
                     'get_ftp_server_status',
+                    'list_ftp_files',
                     # 'start_ftp_server',
                     # 'stop_ftp_server',
                     # 'send_ftp_request_custom',
@@ -2275,6 +2356,7 @@ class Lx10ToolService:
                     'list_scheduled_tasks': self.server._tool_list_scheduled_tasks,
                     # 'load_scheduled_tasks_from_config': self.server._tool_load_scheduled_tasks_from_config,
                     'get_ftp_server_status': self.server._tool_get_ftp_server_status,
+                    'list_ftp_files': self.server._tool_list_ftp_files,
                     # 'start_ftp_server': self.server._tool_start_ftp_server,
                     # 'stop_ftp_server': self.server._tool_stop_ftp_server,
                     # 'send_ftp_request_custom': self.server._tool_send_ftp_request_custom,
@@ -2434,14 +2516,14 @@ print(parsed['status'])"""
                         auto_start = task_config.get('auto_start', False)
 
                         if task_type:
-                            # Create the task
-                            success = self.task_controller.create_task(task_id, task_type, parameters)
+                            existing = self.task_controller.get_task_status(task_id)
+                            success = existing is not None or self.task_controller.create_task(task_id, task_type, parameters)
                             if success and auto_start:
                                 # Auto-start if configured
                                 self.task_controller.start_task(task_id)
                                 logger.info(f"Auto-started background task: {task_id}")
                             elif success:
-                                logger.info(f"Created background task (not auto-started): {task_id}")
+                                logger.info(f"Background task ready: {task_id}")
                             else:
                                 logger.warning(f"Failed to create background task: {task_id}")
 
@@ -2569,7 +2651,7 @@ print(parsed['status'])"""
                         "ascending_longitude": {"type": "integer", "description": "升交点经度 (单位: rad)", "default": 256429173},
                         "inclination": {"type": "integer", "description": "倾角 (单位: rad)", "default": 37361370},
                         "mean_anomaly": {"type": "integer", "description": "平近点角 (单位: rad)", "default": 258859089},
-                        "continuous_send": {"type": "boolean", "description": "是否连续发送", "default": False},
+                        "continuous_send": {"type": "boolean", "description": "连续发送时返回 task_id，可用 stop_background_task 停止", "default": False},
                         "interval": {"type": "number", "description": "连续发送的间隔 (秒)", "default": 1}
                     }
                 }
@@ -2591,7 +2673,7 @@ print(parsed['status'])"""
                         "angular_velocity_wy": {"type": "number", "description": "Y轴角速度分量 (rad/s)", "default": -0.02},
                         "angular_velocity_wz": {"type": "number", "description": "Z轴角速度分量 (rad/s)", "default": 0.03},
                         "padding": {"type": "integer", "description": "填充字节", "default": 170},
-                        "continuous_send": {"type": "boolean", "description": "是否连续发送", "default": False},
+                        "continuous_send": {"type": "boolean", "description": "连续发送时返回 task_id，可用 stop_background_task 停止", "default": False},
                         "interval": {"type": "number", "description": "发送间隔 (秒)", "default": 1}
                     }
                 }
@@ -2629,7 +2711,7 @@ print(parsed['status'])"""
                         "beta1": {"type": "integer", "description": "电离层模型β1参数", "minimum": 0, "maximum": 255, "default": 188},
                         "beta2": {"type": "integer", "description": "电离层模型β2参数", "minimum": 0, "maximum": 255, "default": 222},
                         "beta3": {"type": "integer", "description": "电离层模型β3参数", "minimum": 0, "maximum": 255, "default": 240},
-                        "continuous_send": {"type": "boolean", "description": "是否连续发送", "default": False},
+                        "continuous_send": {"type": "boolean", "description": "连续发送时返回 task_id，可用 stop_background_task 停止", "default": False},
                         "interval": {"type": "number", "description": "连续发送的间隔 (秒)", "default": 1}
                     }
                 }
@@ -2652,8 +2734,14 @@ print(parsed['status'])"""
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "priority_level": {"type": "integer", "description": "优先级等级 (1-5)", "default": 1},
-                        "file_type": {"type": "string", "description": "文件类型标识符", "default": "data"}
+                        "priority_level": {"type": "integer", "minimum": 1, "maximum": 5, "default": 1},
+                        "file_type": {
+                            "type": "string", "enum": ["data", *file_priority.PRIORITY_FIELDS],
+                            "description": "data 兼容默认数处理日志。每次发送全部五项，其他项使用协议工具默认值。",
+                            "default": "data",
+                        },
+                        **{field: {"type": "integer", "minimum": 1, "maximum": 5}
+                           for field in file_priority.PRIORITY_FIELDS},
                     }
                 }
             ),
@@ -2672,12 +2760,14 @@ print(parsed['status'])"""
             Tool(
                 name="send_firmware_download_request",
                 title="发送重构包下载请求，即FTP文件下载通知(01D1H)",
-                description="发送重构包下载请求，即FTP文件下载通知(01D1H)",
+                description="检查本机文件后发送 01D1H。建议传 reply_timeout=5 等待 01BF 受理回执，再用 query_ftp_transfer_result 查询传输结果。",
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "file_path": {"type": "string", "description": "重构包文件路径，文件路径为/frimware/[fileName]", "default": "/firmware/update.bin"},
-                        "file_size": {"type": "integer", "description": "重构包文件大小（字节）", "default": 1024000}
+                        "file_path": {"type": "string", "description": "本机 FTP 文件路径，例如 /firmware/update.bin", "default": "/firmware/update.bin"},
+                        "file_size": {"type": "integer", "description": "可选，必须与本机 FTP 文件实际字节数一致，省略时自动读取"},
+                        "reply_timeout": {"type": "number", "minimum": 0, "maximum": 300, "default": 0,
+                                          "description": "等待 01BF 受理回执的秒数。0 仅发送，超时不代表基站拒绝。"}
                     }
                 }
             ),
@@ -2755,11 +2845,13 @@ print(parsed['status'])"""
             Tool(
                 name="query_upgrade_status",
                 title="查询升级状态",
-                description="查询卫星升级状态",
+                description="发送 340E 查询，建议传 reply_timeout=5 等待 340F。以 upgrade_status.state 判断重构状态。",
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "random_string": {"type": "string", "description": "无参数工具的虚拟参数", "default": ""}
+                        "random_string": {"type": "string", "description": "无参数工具的虚拟参数", "default": ""},
+                        "reply_timeout": {"type": "number", "minimum": 0, "maximum": 300, "default": 0,
+                                          "description": "等待 340F 重构结果应答的秒数。0 仅发送查询。"}
                     },
                     "required": ["random_string"]
                 }
@@ -2875,7 +2967,12 @@ print(parsed['status'])"""
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "task_id": {"type": "string", "description": "要启动的任务ID"}
+                        "task_id": {"type": "string", "description": "要启动的任务ID"},
+                        "replay": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "仅仿真星历任务，明确要求历史回放时才启用。从首条记录逐秒发送，保留原始时间戳。",
+                        }
                     },
                     "required": ["task_id"]
                 }
@@ -2937,7 +3034,7 @@ print(parsed['status'])"""
                     "properties": {
                         "task_id": {"type": "string", "description": "任务ID"},
                         "task_type": {"type": "string", "description": "任务类型（ephemeris、quaternion、navigation、tod_broadcast）"},
-                        "scheduled_time": {"type": "string", "description": "定时启动时间（ISO格式：YYYY-MM-DDTHH:MM:SS）"},
+                        "scheduled_time": {"type": "string", "description": "ISO 8601 定时启动时间，建议指定 Z 或时区偏移，省略时按工作站当地时间"},
                         "parameters": {"type": "object", "description": "任务参数（可选）", "default": {}}
                     },
                     "required": ["task_id", "task_type", "scheduled_time"]
@@ -2966,6 +3063,14 @@ print(parsed['status'])"""
                     },
                     "required": ["random_string"]
                 }
+            ),
+            Tool(
+                name="list_ftp_files",
+                description="列出本机 LX10 FTP 目录中的文件路径和字节数，可检查升级包、回传文件和日志。",
+                inputSchema={
+                    "type": "object",
+                    "properties": {"path": {"type": "string", "default": "/firmware"}},
+                },
             ),
             Tool(
                 name="get_ftp_server_status",
@@ -3515,7 +3620,7 @@ print(parsed['status'])"""
                         "output_path": {
                             "type": "string",
                             "description": "输出文件路径",
-                            "default": "/mnt/data/xml/lx10cfg.dat"
+                            "default": board_access.board_config_file()
                         },
                         "verbose": {
                             "type": "boolean",
@@ -3550,7 +3655,7 @@ print(parsed['status'])"""
                         "file_path": {
                             "type": "string",
                             "description": "LX10配置文件路径",
-                            "default": "/mnt/data/xml/lx10cfg.dat"
+                            "default": board_access.board_config_file()
                         }
                     }
                 },
@@ -3631,8 +3736,7 @@ print(parsed['status'])"""
                         },
                         "output_dir": {
                             "type": "string",
-                            "description": "日志归档输出目录",
-                            "default": "/opt/soft/Satellite_McpServer/ftp_data/logs"
+                            "description": "本机日志归档输出目录，省略时使用客户端的 ftp_data/logs"
                         },
                         "project_code": {
                             "type": "string",
@@ -3719,8 +3823,7 @@ print(parsed['status'])"""
                         },
                         "output_dir": {
                             "type": "string",
-                            "description": "日志归档输出目录",
-                            "default": "/opt/soft/Satellite_McpServer/ftp_data/logs"
+                            "description": "本机日志归档输出目录，省略时使用客户端的 ftp_data/logs"
                         },
                         "project_code": {
                             "type": "string",
@@ -3783,8 +3886,7 @@ print(parsed['status'])"""
                         },
                         "output_dir": {
                             "type": "string",
-                            "description": "日志归档输出目录",
-                            "default": "/opt/soft/Satellite_McpServer/ftp_data/logs"
+                            "description": "本机日志归档输出目录，省略时使用客户端的 ftp_data/logs"
                         },
                         "project_code": {
                             "type": "string",

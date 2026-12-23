@@ -3,16 +3,20 @@
  *
  * 提供文件传输功能的 MCP 服务器，包括：
  * 1. HTTP GET 下载文件到本地固定路径
- * 2. FTP 上传文件到指定远程路径
+ * 2. 将升级包放入正在运行的 LX10 本机 FTP 目录
  */
 
+import { randomUUID } from 'node:crypto'
+import { pipeline } from 'node:stream/promises'
+
 import { loggerService } from '@logger'
-import { ftpService } from '@main/services/FTPService'
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js'
 import { app, net } from 'electron'
 import * as fs from 'fs-extra'
 import * as path from 'path'
+import { z } from 'zod'
 
 const logger = loggerService.withContext('MCPServer:FileTransfer')
 
@@ -24,21 +28,12 @@ enum FTPUploadPathType {
   UPGRADE_PACKAGE = 'upgrade_package'
 }
 
-/**
- * FTP 配置（固化在代码中）
- */
-const FTP_CONFIG = {
-  host: '10.60.11.3', // temp for test
-  port: 10002,
-  username: 'anonymous',
-  password: 'anonymous'
-}
+export type GetLx10Client = () => Client | undefined
 
-/**
- * FTP 上传路径映射
- */
-const FTP_UPLOAD_PATHS: Record<FTPUploadPathType, string> = {
-  [FTPUploadPathType.UPGRADE_PACKAGE]: '/firmware'
+function validateFileName(name: string) {
+  if (!name || name === '.' || name === '..' || /[/\\:\r\n\0]/.test(name)) {
+    throw new Error('请提供不含目录的文件名')
+  }
 }
 
 /**
@@ -108,7 +103,9 @@ function extractFileNameFromContentDisposition(contentDisposition: string): stri
 async function httpDownloadFile(url: string, customFileName?: string): Promise<{ filePath: string; fileName: string }> {
   const downloadDir = getDownloadDirectory()
 
-  logger.info(`开始从 ${url} 下载文件`)
+  const source = new URL(url)
+  if (!['http:', 'https:'].includes(source.protocol)) throw new Error('仅支持 HTTP 或 HTTPS 下载')
+  logger.info(`开始从 ${source.hostname} 下载文件`)
 
   try {
     const response = await net.fetch(url, {
@@ -119,7 +116,7 @@ async function httpDownloadFile(url: string, customFileName?: string): Promise<{
       }
     })
 
-    if (!response.ok) {
+    if (!response.ok || !response.body) {
       throw new Error(`HTTP 下载失败，状态码: ${response.status} ${response.statusText}`)
     }
 
@@ -140,15 +137,19 @@ async function httpDownloadFile(url: string, customFileName?: string): Promise<{
       logger.info(`从 URL 提取文件名: ${fileName}`)
     }
 
+    validateFileName(fileName)
     const filePath = path.join(downloadDir, fileName)
     logger.info(`保存文件到: ${filePath}`)
 
-    const arrayBuffer = await response.arrayBuffer()
-    const buffer = Buffer.from(arrayBuffer)
+    const temporary = path.join(downloadDir, randomUUID())
+    try {
+      await pipeline(response.body, fs.createWriteStream(temporary, { flags: 'wx', mode: 0o600 }))
+      await fs.rename(temporary, filePath)
+    } finally {
+      await fs.remove(temporary)
+    }
 
-    await fs.writeFile(filePath, buffer)
-
-    logger.info(`文件下载成功: ${filePath}，大小: ${buffer.length} 字节`)
+    logger.info(`文件下载成功: ${filePath}`)
 
     return { filePath, fileName }
   } catch (error) {
@@ -158,44 +159,47 @@ async function httpDownloadFile(url: string, customFileName?: string): Promise<{
   }
 }
 
-/**
- * FTP 上传文件
- */
-async function ftpUploadFile(
-  localFilePath: string,
-  pathType: FTPUploadPathType
-): Promise<{ success: boolean; remotePath: string }> {
-  if (!(await fs.pathExists(localFilePath))) {
-    throw new Error(`本地文件不存在: ${localFilePath}`)
-  }
-
-  const remoteDir = FTP_UPLOAD_PATHS[pathType]
-  if (!remoteDir) {
-    throw new Error(`未知的上传路径类型: ${pathType}`)
-  }
-
-  const fileName = path.basename(localFilePath)
-  const remotePath = path.posix.join(remoteDir, fileName)
-
-  logger.info(`开始上传文件 ${localFilePath} 到 FTP 服务器 ${FTP_CONFIG.host}:${remotePath}`)
-
-  try {
-    const success = await ftpService.uploadFile(localFilePath, {
-      ...FTP_CONFIG,
-      remotePath
+// Keep the existing tool names and FTP paths. Only the board transfers data over FTP.
+async function stageFirmware(client: Client | undefined, localFilePath: string, pathType: FTPUploadPathType) {
+  if (pathType !== FTPUploadPathType.UPGRADE_PACKAGE) throw new Error('不支持的上传路径类型')
+  if (!client) throw new Error('请先启动本机 LX10 MCP 并配置 FTP')
+  const status = await client.callTool({ name: 'get_ftp_server_status', arguments: { random_string: '' } })
+  const parsed = z
+    .object({
+      ftp_server: z.object({
+        running: z.literal(true),
+        host: z.string(),
+        port: z.number(),
+        ftp_directory: z.string().refine(path.isAbsolute)
+      })
     })
-
-    if (success) {
-      logger.info(`文件上传成功: ${remotePath}`)
-      return { success: true, remotePath }
-    } else {
-      throw new Error('FTP 上传返回失败')
-    }
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error)
-    logger.error(`FTP 上传失败: ${errorMessage}`)
-    throw new Error(`FTP 上传失败: ${errorMessage}`)
+    .safeParse(status.structuredContent)
+  if (status.isError || !parsed.success) {
+    throw new Error('本机 LX10 FTP 未就绪，请检查监听地址、端口和账号')
   }
+  const ftp = parsed.data.ftp_server
+  if (!path.isAbsolute(localFilePath)) throw new Error('请提供升级包的完整路径')
+  const fileName = path.basename(localFilePath)
+  validateFileName(fileName)
+  const remotePath = '/firmware/' + fileName
+  if (Buffer.byteLength(remotePath) >= 128) throw new Error('FTP 路径不能超过 127 个 UTF-8 字节')
+  const source = await fs.stat(localFilePath)
+  if (!source.isFile() || !source.size || source.size > 0xffffffff)
+    throw new Error('升级包必须是 1 至 4294967295 字节的文件')
+
+  const directory = path.join(ftp.ftp_directory, 'firmware')
+  await fs.ensureDir(directory)
+  if ((await fs.lstat(directory)).isSymbolicLink()) throw new Error('升级包目录不能是符号链接')
+  // Keep the incomplete copy outside the board-readable directory.
+  const temporary = path.join(ftp.ftp_directory, '.' + randomUUID())
+  try {
+    await fs.copyFile(localFilePath, temporary, fs.constants.COPYFILE_EXCL)
+    if ((await fs.stat(temporary)).size !== source.size) throw new Error('复制过程中升级包大小发生变化')
+    await fs.rename(temporary, path.join(directory, fileName))
+  } finally {
+    await fs.remove(temporary)
+  }
+  return { remotePath, fileSize: source.size, ftpHost: ftp.host, ftpPort: ftp.port }
 }
 
 /**
@@ -204,7 +208,7 @@ async function ftpUploadFile(
 class FileTransferServer {
   public server: Server
 
-  constructor() {
+  constructor(private readonly getLx10Client: GetLx10Client) {
     this.server = new Server(
       {
         name: 'file-transfer-server',
@@ -246,7 +250,7 @@ class FileTransferServer {
           {
             name: 'ftp_upload_file',
             description:
-              '通过 FTP 上传本地文件到远程服务器。用户名密码已固化在代码中。目前支持的路径类型：upgrade_package（升级包路径）。',
+              '将升级包放入本机 LX10 FTP 的 /firmware 目录，返回基站可用的 remotePath 和 fileSize。不会通知基站或启动升级。',
             inputSchema: {
               type: 'object',
               properties: {
@@ -266,8 +270,7 @@ class FileTransferServer {
           },
           {
             name: 'download_and_upload_file',
-            description:
-              '组合操作：先通过 HTTP 下载文件到本地，然后通过 FTP 上传到远程服务器。适用于需要从 HTTP 源下载文件并上传到 FTP 服务器的场景（如升级包部署）。',
+            description: '从 HTTP 下载升级包并放入本机 LX10 FTP 的 /firmware 目录。不会通知基站或启动升级。',
             inputSchema: {
               type: 'object',
               properties: {
@@ -333,17 +336,16 @@ class FileTransferServer {
               throw new McpError(ErrorCode.InvalidParams, 'localFilePath 参数必须是有效的字符串')
             }
 
-            const result = await ftpUploadFile(localFilePath, pathType as FTPUploadPathType)
+            const result = await stageFirmware(this.getLx10Client(), localFilePath, pathType as FTPUploadPathType)
 
             return {
               content: [
                 {
                   type: 'text',
                   text: JSON.stringify({
-                    success: result.success,
-                    message: 'FTP 上传成功',
-                    remotePath: result.remotePath,
-                    ftpHost: FTP_CONFIG.host
+                    success: true,
+                    message: '升级包已放入本机 LX10 FTP 目录',
+                    ...result
                   })
                 }
               ]
@@ -369,8 +371,12 @@ class FileTransferServer {
             logger.info('开始执行下载并上传操作...')
             const downloadResult = await httpDownloadFile(url, fileName)
 
-            // 第二步：上传文件
-            const uploadResult = await ftpUploadFile(downloadResult.filePath, pathType as FTPUploadPathType)
+            // 第二步：发布到本机 FTP 目录
+            const uploadResult = await stageFirmware(
+              this.getLx10Client(),
+              downloadResult.filePath,
+              pathType as FTPUploadPathType
+            )
 
             return {
               content: [
@@ -378,15 +384,12 @@ class FileTransferServer {
                   type: 'text',
                   text: JSON.stringify({
                     success: true,
-                    message: '文件下载并上传成功',
+                    message: '升级包已下载并放入本机 LX10 FTP 目录',
                     download: {
                       localFilePath: downloadResult.filePath,
                       fileName: downloadResult.fileName
                     },
-                    upload: {
-                      remotePath: uploadResult.remotePath,
-                      ftpHost: FTP_CONFIG.host
-                    }
+                    upload: uploadResult
                   })
                 }
               ]

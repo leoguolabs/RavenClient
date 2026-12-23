@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 
+import ipaddress
+import logging
 import os
 import threading
-import logging
-from pyftpdlib.authorizers import DummyAuthorizer
+from pathlib import Path
+
+from pyftpdlib.authorizers import AuthenticationFailed, DummyAuthorizer
 from pyftpdlib.handlers import FTPHandler
+from pyftpdlib.ioloop import IOLoop
 from pyftpdlib.servers import FTPServer
 
 logger = logging.getLogger("satellite-ftp-server")
@@ -19,18 +23,36 @@ else:
     from runtime_settings import data_path, desktop, port_setting
 
 
+class BoardAuthorizer(DummyAuthorizer):
+    """The stock LX10 firmware logs in anonymously from its configured SMU peer."""
+
+    def __init__(self, board_ip):
+        super().__init__()
+        self.board_ip = ipaddress.ip_address(board_ip)
+        if self.board_ip.is_unspecified or self.board_ip.is_multicast:
+            raise ValueError("Set a single unicast address for the anonymous FTP peer")
+
+    def validate_authentication(self, username, password, handler):
+        if username == "anonymous" and ipaddress.ip_address(handler.remote_ip) != self.board_ip:
+            raise AuthenticationFailed("Anonymous FTP is restricted to the configured board")
+        return super().validate_authentication(username, password, handler)
+
+
 class SatelliteFTPServer:
     """FTP Server for satellite file transfers"""
 
-    def __init__(self, host="0.0.0.0", port=10002, ftp_directory=None, *, anonymous=True):
+    def __init__(self, host="0.0.0.0", port=10002, ftp_directory=None, *, anonymous=True, board_ip=None):
         self.host = host
         self.port = port
         self.ftp_directory = ftp_directory or self._setup_default_directory()
         self.server = None
         self.server_thread = None
+        self.stop_event = threading.Event()
         self.running = False
+        self.last_error = None
         self.users = []
         self.anonymous = anonymous
+        self.board_ip = board_ip
 
     def add_user(self, username, password, perm="elradfmwM", homedir=None):
         """Add a named FTP user to be created when the server starts"""
@@ -96,11 +118,15 @@ class SatelliteFTPServer:
             return False
 
         try:
-            # Create authorizer for anonymous access
-            authorizer = DummyAuthorizer()
-
-            # Add anonymous user with read/write permissions
-            if self.anonymous:
+            self.last_error = None
+            if self.board_ip:
+                authorizer = BoardAuthorizer(self.board_ip)
+                authorizer.add_anonymous(homedir=self.ftp_directory, perm="e")
+                authorizer.override_perm("anonymous", str(self.resolve_path("/firmware")), "elr", recursive=True)
+                authorizer.override_perm("anonymous", str(self.resolve_path("/upload")), "ew", recursive=True)
+            else:
+                authorizer = DummyAuthorizer()
+            if self.anonymous and not self.board_ip:
                 authorizer.add_anonymous(homedir=self.ftp_directory, perm="elradfmwM")
 
             for u in self.users:
@@ -112,16 +138,19 @@ class SatelliteFTPServer:
                         perm=u["perm"]
                     )
                 except Exception as e:
-                    logger.warning(f"Failed to add FTP user '{u.get('username','')}': {e}")
+                    raise ValueError("Unable to configure workstation FTP account") from e
 
             # Create FTP handler
-            handler = FTPHandler
+            class WorkstationHandler(FTPHandler):
+                pass
+
+            handler = WorkstationHandler
             handler.authorizer = authorizer
 
             # Set custom banner
             handler.banner = "Satellite MCP FTP Server ready for file transfers."
 
-            permit_foreign = True
+            permit_foreign = not desktop()
             masquerade_addr = os.getenv('FTP_MASQUERADE_ADDRESS', None)
 
             # Set passive ports range from configuration
@@ -145,6 +174,8 @@ class SatelliteFTPServer:
             except Exception as e:
                 logger.warning(f"Failed to load passive ports config: {e}")
 
+            if self.board_ip:
+                permit_foreign = False
             handler.passive_ports = range(passive_start, passive_end + 1)
             logger.info(f"FTP passive ports configured: {passive_start}-{passive_end}")
 
@@ -159,7 +190,13 @@ class SatelliteFTPServer:
                 logger.warning(f"Failed to apply foreign address/masquerade settings: {e}")
 
             # Create FTP server
-            self.server = FTPServer((self.host, self.port), handler)
+            self.stop_event.clear()
+            loop = IOLoop()
+            try:
+                self.server = FTPServer((self.host, self.port), handler, ioloop=loop)
+            except Exception:
+                loop.close()
+                raise
 
             # Set max connections
             self.server.max_cons = 256
@@ -184,6 +221,7 @@ class SatelliteFTPServer:
             return True
 
         except Exception as e:
+            self.last_error = str(e)
             logger.error(f"Failed to start FTP server: {e}")
             self.running = False
             return False
@@ -192,37 +230,66 @@ class SatelliteFTPServer:
         """Run the FTP server - internal method"""
         try:
             logger.info("FTP server thread started, serving forever...")
-            self.server.serve_forever()
+            # Only the serving thread may close the poller and its sockets.
+            while not self.stop_event.is_set():
+                self.server.ioloop.loop(timeout=0.1, blocking=False)
         except Exception as e:
+            self.last_error = str(e)
             logger.error(f"FTP server error: {e}")
         finally:
             self.running = False
+            self.server.close_all()
             logger.info("FTP server thread terminated")
 
     def stop_server(self):
         """Stop the FTP server"""
+        self.stop_event.set()
+        if self.server_thread and self.server_thread.is_alive():
+            self.server_thread.join(timeout=5)
+            if self.server_thread.is_alive():
+                raise RuntimeError("Workstation FTP did not stop")
+
+    def resolve_path(self, path: str) -> Path:
+        """Resolve a board-visible FTP path without exposing host paths outside this root."""
+        if not isinstance(path, str) or not path.startswith("/") or any(c in path for c in "\\\r\n\0:"):
+            raise ValueError("Expected an absolute FTP path")
+        root = Path(self.ftp_directory).resolve()
+        target = root
+        if path == "/":
+            return root
+        for part in path[1:].rstrip("/").split("/"):
+            if part in ("", ".", ".."):
+                raise ValueError("Invalid FTP path component")
+            target = target / part
+            if target.is_symlink():
+                raise ValueError("FTP links are unsupported")
+        if not target.resolve().is_relative_to(root):
+            raise ValueError("Path outside FTP root")
+        return target
+
+    def firmware_size(self, path: str, expected_size: int | None) -> int:
         if not self.running:
-            logger.info("FTP server is not running")
-            return
-
-        try:
-            if self.server:
-                logger.info("Stopping FTP server...")
-                self.server.close_all()
-                self.running = False
-
-                # Wait for server thread to finish
-                if self.server_thread and self.server_thread.is_alive():
-                    self.server_thread.join(timeout=5)
-
-                logger.info("FTP server stopped successfully")
-        except Exception as e:
-            logger.error(f"Error stopping FTP server: {e}")
+            raise ValueError(self.last_error or "Workstation FTP is stopped")
+        target = self.resolve_path(path)
+        if path.endswith("/") or (self.board_ip and not path.startswith("/firmware/")):
+            raise ValueError("Use a board-readable file under /firmware/")
+        if len(path.encode("utf-8")) >= 128:
+            raise ValueError("FTP path must fit in 127 UTF-8 bytes plus a terminator")
+        if not target.is_file():
+            raise ValueError(f"File missing from workstation FTP: {path}")
+        size = target.stat().st_size
+        if not 0 < size <= 0xFFFFFFFF:
+            raise ValueError("Firmware size must fit a nonzero uint32")
+        if expected_size is not None and (type(expected_size) is not int or expected_size != size):
+            raise ValueError(f"Expected file_size does not match the {size} bytes on workstation FTP")
+        return size
 
     def get_status(self):
         """Get FTP server status"""
         return {
             'running': self.running,
+            'error': self.last_error,
+            'anonymous_board_ip': self.board_ip,
             'host': self.host,
             'port': self.port,
             'ftp_directory': self.ftp_directory,
@@ -242,10 +309,18 @@ def create_desktop_ftp_server():
         return None
     port = port_setting("RAVEN_LX10_FTP_PORT", ftp_config.get("port", 10002))
     ftp_root = ftp_config.get("ftp_directory") or str(data_path("ftp_data"))
-    server = SatelliteFTPServer(host, port, ftp_root, anonymous=ftp_config.get("anonymous", False))
+    board_ip = os.environ.get("RAVEN_LX10_FTP_ANONYMOUS_IP") or ftp_config.get("anonymous_board_ip")
+    if ftp_config.get("anonymous") and not board_ip:
+        board_ip = os.environ.get("RAVEN_LX10_SMU_IP") or os.environ.get("RAVEN_LX10_DEVICE_IP")
+        if not board_ip:
+            raise ValueError("Set RAVEN_LX10_FTP_ANONYMOUS_IP to restrict anonymous board access")
+    server = SatelliteFTPServer(host, port, ftp_root, anonymous=bool(board_ip), board_ip=board_ip)
     username = os.environ.get("RAVEN_LX10_FTP_USERNAME") or ftp_config.get("username")
     password = os.environ.get("RAVEN_LX10_FTP_PASSWORD") or ftp_config.get("password")
-    if username and password:
+    if username == "anonymous":
+        if not board_ip:
+            raise ValueError("Anonymous FTP requires RAVEN_LX10_FTP_ANONYMOUS_IP")
+    elif username and password:
         server.add_user(username, password)
     if not server.users and not server.anonymous:
         raise ValueError("Configure a desktop FTP account or explicitly allow anonymous access")
