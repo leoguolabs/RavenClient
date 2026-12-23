@@ -39,7 +39,7 @@ describe('PackageService Integration Tests', () => {
     await fs.writeFile(testPackage.path, 'dummy tgz content')
 
     // Initialize PackageService
-    packageService = new PackageService()
+    packageService = new PackageService(tempDir)
   })
 
   afterEach(async () => {
@@ -60,6 +60,12 @@ describe('PackageService Integration Tests', () => {
     expect(retrievedPackage?.name).toBe(testPackage.name)
     expect(retrievedPackage?.packageType).toBe(testPackage.packageType)
     expect(retrievedPackage?.version).toBe(testPackage.version)
+  })
+
+  it('loads the saved package before the first lookup after restarting', async () => {
+    await packageService.addPackage(testPackage)
+    const restarted = new PackageService(tempDir)
+    expect(await restarted.getPackageById(testPackage.id)).toMatchObject(testPackage)
   })
 
   it('should update package metadata', async () => {

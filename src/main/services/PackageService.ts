@@ -1,13 +1,13 @@
 // src/main/services/PackageService.ts
 
 import { loggerService } from '@logger'
+import { IpcChannel } from '@shared/IpcChannel'
+import { HTTPUploadEventPayload, HTTPUploadProgress, HTTPUploadStatus } from '@shared/PackageUploadEvent'
 import { randomUUID } from 'crypto'
-import { WebContents } from 'electron'
+import { app, type WebContents } from 'electron'
 import * as fs from 'fs-extra'
 import * as path from 'path'
 
-import { IpcChannel } from '@shared/IpcChannel'
-import { HTTPUploadEventPayload, HTTPUploadProgress, HTTPUploadStatus } from '@shared/PackageUploadEvent'
 import { FTPConfig, HTTPConfig, Package, PackageMetadata } from '../../renderer/src/types/package'
 import { extractMetadataFromTGZ } from '../utils/packageUtils'
 import { ftpService, FTPUploadProgress } from './FTPService'
@@ -118,17 +118,11 @@ export class PackageService implements IPackageService {
   private metadataFilePath: string
   private httpUploadControllers: Map<string, { controller: AbortController; packageId: string }> = new Map()
 
-  constructor() {
-    // Store metadata in a JSON file in the user data directory
-    try {
-      const { app } = require('electron')
-      const userDataPath = app.getPath('userData')
-      this.metadataFilePath = path.join(userDataPath, 'package-metadata.json')
-    } catch (error) {
-      // Fallback for tests or when electron is not available
-      this.metadataFilePath = path.join('/tmp', 'package-metadata.json')
-    }
-    this.loadPackageMetadata()
+  private readonly metadataReady: Promise<void>
+
+  constructor(userDataPath = app.getPath('userData')) {
+    this.metadataFilePath = path.join(userDataPath, 'package-metadata.json')
+    this.metadataReady = this.loadPackageMetadata()
   }
 
   /**
@@ -169,6 +163,7 @@ export class PackageService implements IPackageService {
    * Get all packages
    */
   async getPackages(): Promise<Package[]> {
+    await this.metadataReady
     // Filter out packages that no longer exist on the file system
     const existingPackages: Package[] = []
 
@@ -191,6 +186,7 @@ export class PackageService implements IPackageService {
    * Get a package by ID
    */
   async getPackageById(id: string): Promise<Package | null> {
+    await this.metadataReady
     const pkg = this.packages.get(id)
 
     if (!pkg) {
@@ -211,6 +207,7 @@ export class PackageService implements IPackageService {
    * Update package metadata
    */
   async updatePackageMetadata(id: string, metadata: PackageMetadata): Promise<boolean> {
+    await this.metadataReady
     try {
       const pkg = this.packages.get(id)
       if (!pkg) {
@@ -237,6 +234,7 @@ export class PackageService implements IPackageService {
    * Delete a package
    */
   async deletePackage(id: string): Promise<boolean> {
+    await this.metadataReady
     try {
       const pkg = this.packages.get(id)
       if (!pkg) {
@@ -267,6 +265,7 @@ export class PackageService implements IPackageService {
     ftpConfig: FTPConfig,
     onProgress?: (progress: FTPUploadProgress) => void
   ): Promise<boolean> {
+    await this.metadataReady
     try {
       const pkg = this.packages.get(id)
       if (!pkg) {
@@ -313,6 +312,7 @@ export class PackageService implements IPackageService {
     httpConfig: HTTPConfig,
     onProgress?: (progress: HTTPUploadProgress) => void
   ): Promise<boolean> {
+    await this.metadataReady
     const pkg = this.packages.get(id)
     if (!pkg) {
       console.error(`Package with id ${id} not found`)
@@ -349,6 +349,7 @@ export class PackageService implements IPackageService {
     sender: WebContents,
     uploadId?: string
   ): Promise<{ success: boolean; uploadId: string; cancelled?: boolean; error?: string }> {
+    await this.metadataReady
     const pkg = this.packages.get(id)
     if (!pkg) {
       return { success: false, uploadId: uploadId || '', error: `Package with id ${id} not found` }
@@ -379,10 +380,7 @@ export class PackageService implements IPackageService {
         percentage:
           payload.percentage !== undefined
             ? payload.percentage
-            : Math.min(
-                100,
-                Math.round(((payload.bytesTransferred ?? 0) / totalBytesValue) * 100)
-              ),
+            : Math.min(100, Math.round(((payload.bytesTransferred ?? 0) / totalBytesValue) * 100)),
         speedBytesPerSecond: payload.speedBytesPerSecond ?? 0,
         status: payload.status,
         error: payload.error
@@ -457,6 +455,7 @@ export class PackageService implements IPackageService {
    * Add a package to the service
    */
   async addPackage(packageInfo: Package): Promise<boolean> {
+    await this.metadataReady
     try {
       // Check if package already exists by path
       const existingPackage = Array.from(this.packages.values()).find((pkg) => pkg.path === packageInfo.path)
