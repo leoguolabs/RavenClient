@@ -424,7 +424,8 @@ export class McpCatalogService {
       env: { RAVEN_MCP_PROBE: '1', RAVEN_MCP_DATA_DIR: path.join(staging, 'data'), RAVEN_MCP_VERSION: version }
     })
     try {
-      await client.connect(transport, { timeout: 25_000 })
+      // Use the same SDK deadline as MCPService. A native bundle may unpack on its first launch.
+      await client.connect(transport)
       if (client.getServerCapabilities()?.tools) await client.listTools(undefined, { timeout: 15_000 })
     } catch {
       throw new CatalogError('startup')

@@ -1,3 +1,5 @@
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js'
 import { LX10_PACKAGE_ID } from '@shared/mcpCatalog'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,7 +20,7 @@ const request = vi.fn()
 let installed: (typeof release)[]
 
 vi.mock('electron', () => ({
-  app: { isPackaged: false, getPath: () => '/profile', getAppPath: () => '/client' }
+  app: { isPackaged: false, getPath: () => '/profile', getAppPath: () => '/client', getVersion: () => '0.5.1' }
 }))
 vi.mock('node:os', () => ({
   networkInterfaces: () => ({ en0: [{ address: '192.0.2.5' }] })
@@ -33,6 +35,52 @@ vi.mock('node:fs/promises', () => ({
   readFile: async (file: string) => JSON.stringify(file.endsWith('installed.json') ? installed : release),
   access: async () => undefined
 }))
+
+describe('MCP installation startup check', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.spyOn(StdioClientTransport.prototype, 'start').mockResolvedValue(undefined)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('allows a cold native server to initialize after 30 seconds and still checks its tools', async () => {
+    const send = vi.spyOn(StdioClientTransport.prototype, 'send').mockImplementation(async function (
+      this: StdioClientTransport,
+      message
+    ) {
+      if (!('method' in message) || !('id' in message)) return
+      const { id, method } = message
+      if (method === 'initialize') {
+        const result = {
+          protocolVersion: LATEST_PROTOCOL_VERSION,
+          capabilities: { tools: {} },
+          serverInfo: { name: release.name, version: release.version }
+        }
+        setTimeout(() => this.onmessage?.({ jsonrpc: '2.0', id, result }), 30_000)
+      } else if (method === 'tools/list') {
+        this.onmessage?.({ jsonrpc: '2.0', id, result: { tools: [] } })
+      }
+    })
+
+    const probe = new McpCatalogService()['probe']('server', '/staging', release.version)
+    await Promise.all([expect(probe).resolves.toBeUndefined(), vi.advanceTimersByTimeAsync(30_000)])
+    expect(send.mock.calls.map(([message]) => message)).toContainEqual(
+      expect.objectContaining({ method: 'tools/list' })
+    )
+  })
+
+  it('rejects a silent server and closes its transport within the normal MCP startup timeout', async () => {
+    vi.spyOn(StdioClientTransport.prototype, 'send').mockResolvedValue(undefined)
+    const close = vi.spyOn(StdioClientTransport.prototype, 'close')
+    const probe = new McpCatalogService()['probe']('server', '/staging', release.version)
+    await Promise.all([expect(probe).rejects.toMatchObject({ code: 'startup' }), vi.advanceTimersByTimeAsync(60_000)])
+    expect(close).toHaveBeenCalled()
+  })
+})
 
 describe('explicit LX10 store installs', () => {
   beforeEach(() => {
