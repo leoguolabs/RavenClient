@@ -84,6 +84,7 @@ test('RavenAIService publishes LX10 stdio, RavenClient migrates the default and 
 
     await publish(packageId, '1.0.9')
     await publish('catalog-extra-test', '1.0.0')
+    await publish('catalog-web-test', '1.0.0')
     await new Promise<void>((resolve) => udp.bind(0, '127.0.0.1', resolve))
     const port = (udp.address() as AddressInfo).port
     const ftpPort = await new Promise<number>((resolve, reject) => {
@@ -126,7 +127,7 @@ test('RavenAIService publishes LX10 stdio, RavenClient migrates the default and 
       { id: serverId, packageId }
     )
     expect(baseline.remote).toBe(0)
-    expect(baseline.tools).toBe(39)
+    expect(baseline.tools).toBe(40)
     expect(baseline.local).toBeTruthy()
     expect(baseline.version).toBe(baseline.local)
     await raven.evaluate((oldId) => {
@@ -188,6 +189,29 @@ test('RavenAIService publishes LX10 stdio, RavenClient migrates the default and 
     const extra = raven.locator('[data-package-id="catalog-extra-test"]')
     await extra.getByRole('button', { name: /Install|安装|安裝|インストール|Установить/ }).click()
     await expect(extra.locator('code')).toHaveText(['1.0.0', '1.0.0'], { timeout: 45_000 })
+    // Use a distinct web token for the same operator and the real install/claim endpoints.
+    const webPackage = raven.locator('[data-package-id="catalog-web-test"]')
+    await expect(webPackage.locator('code')).toHaveCount(1)
+    const userHeaders = { Authorization: `Bearer ${(await registered.json()).data.token}` }
+    const handoff = await api.post(`/api/v1/mcp-catalog/catalog-web-test/${target}/1.0.0/install`, {
+      headers: userHeaders
+    })
+    expect(handoff.status()).toBe(200)
+    const { ticket } = await handoff.json()
+    await raven.evaluate(() => {
+      window.location.hash = '/settings/mcp'
+    })
+    await expect(webPackage).toHaveCount(0)
+    await app.evaluate(({ app }, url) => {
+      app.emit('open-url', { preventDefault: () => undefined } as Electron.Event, url)
+    }, `raven://mcp-store/install?ticket=${ticket}`)
+    await expect(webPackage.locator('code')).toHaveText(['1.0.0', '1.0.0'], { timeout: 45_000 })
+    const replay = await api.post('/api/v1/mcp-catalog/install/claim', {
+      headers: userHeaders,
+      data: { ticket }
+    })
+    expect(replay.status()).toBe(404)
+
     await lx10.getByRole('button').click()
     const fields = raven.locator('textarea#env')
     const env = {

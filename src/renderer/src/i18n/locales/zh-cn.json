@@ -3378,9 +3378,12 @@
           "service": "无法连接 RavenAIService 的 MCP 商店。",
           "signature": "HTTP 服务的发布包需要受信任的签名。",
           "startup": "新版 MCP 的 stdio 启动检查未通过。",
+          "ticket": "安装请求已失效。请确认网页和客户端使用同一服务和账号，刷新商店后重试。",
           "unavailable": "此平台暂无这个 MCP 发布包。"
         },
         "install": "安装",
+        "installed": "已安装 {{name}} {{version}}",
+        "installing": "正在校验并安装 MCP…",
         "localVersion": "本机版本",
         "publishedVersion": "发布版本",
         "sync": "同步",

@@ -11,29 +11,33 @@ const syncInterval = 60_000
 interface CatalogContext {
   snapshot: McpCatalogSnapshot
   syncing: boolean
-  sync: (packageId?: string) => Promise<void>
+  sync: (packageId?: string, ticket?: string) => Promise<void>
+  installing: boolean
 }
 
 const Context = createContext<CatalogContext | null>(null)
 
 export function McpCatalogProvider({ children }: PropsWithChildren) {
   const [snapshot, setSnapshot] = useState(initialSnapshot)
+  const [webInstalls, setWebInstalls] = useState(0)
   const [pending, setPending] = useState(0)
   const dispatch = useAppDispatch()
   const lx10 = useAppSelector((state) => state.mcp.servers.find((server) => server.id === LX10_MCP_SERVER_ID))
   const lx10Installed = snapshot.installed.some((release) => release.id === LX10_PACKAGE_ID)
 
   const sync = useCallback(
-    async (packageId?: string) => {
+    async (packageId?: string, ticket?: string) => {
+      if (ticket) setWebInstalls((count) => count + 1)
       setPending((count) => count + 1)
       try {
-        const next = await window.api.mcpCatalog.sync(packageId)
+        const next = await window.api.mcpCatalog.sync(packageId, ticket)
         dispatch(registerCatalogServers(next.installed))
         setSnapshot((previous) => (next.error ? { ...next, releases: previous.releases } : next))
       } catch (error) {
         logger.warn('MCP catalog sync failed', error as Error)
         setSnapshot((previous) => ({ ...previous, error: 'service' }))
       } finally {
+        if (ticket) setWebInstalls((count) => count - 1)
         setPending((count) => count - 1)
       }
     },
@@ -54,7 +58,10 @@ export function McpCatalogProvider({ children }: PropsWithChildren) {
     }
   }, [lx10, lx10Installed])
 
-  const context = useMemo(() => ({ snapshot, syncing: pending > 0, sync }), [snapshot, pending, sync])
+  const context = useMemo(
+    () => ({ snapshot, syncing: pending > 0, installing: webInstalls > 0, sync }),
+    [snapshot, pending, webInstalls, sync]
+  )
   return <Context value={context}>{children}</Context>
 }
 

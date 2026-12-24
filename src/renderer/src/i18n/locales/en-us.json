@@ -3378,9 +3378,12 @@
           "service": "Could not reach the RavenAIService catalog.",
           "signature": "A trusted release signature is required for an HTTP service.",
           "startup": "The new MCP failed its stdio startup check.",
+          "ticket": "Invalid or expired install request. Use the same service and account, then refresh the web store and retry.",
           "unavailable": "This package is unavailable for this platform."
         },
         "install": "Install",
+        "installed": "Installed {{name}} {{version}}",
+        "installing": "Verifying and installing MCP…",
         "localVersion": "Local version",
         "publishedVersion": "Published version",
         "sync": "Sync",

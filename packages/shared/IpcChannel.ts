@@ -86,6 +86,7 @@ export enum IpcChannel {
   Mcp_AbortTool = 'mcp:abort-tool',
   Mcp_GetServerVersion = 'mcp:get-server-version',
   McpCatalog_Sync = 'mcp-catalog:sync',
+  McpCatalog_WebInstall = 'mcp-catalog:web-install',
   Mcp_GetSatelliteIP = 'mcp:get-satellite-ip',
 
   // Python

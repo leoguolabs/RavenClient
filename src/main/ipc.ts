@@ -57,6 +57,7 @@ import {
 } from './services/SpanCacheService'
 import storeSyncService from './services/StoreSyncService'
 import { themeService } from './services/ThemeService'
+import { takeStoreInstalls } from './services/urlschema/mcp-store'
 import VertexAIService from './services/VertexAIService'
 import { setOpenLinkExternal } from './services/WebviewService'
 import { windowService } from './services/WindowService'
@@ -670,11 +671,18 @@ export function registerIpc(mainWindow: BrowserWindow, app: Electron.App) {
   ipcMain.handle(IpcChannel.Mcp_CheckConnectivity, mcpService.checkMcpConnectivity)
   ipcMain.handle(IpcChannel.Mcp_AbortTool, mcpService.abortTool)
   ipcMain.handle(IpcChannel.Mcp_GetServerVersion, mcpService.getServerVersion)
-  ipcMain.handle(IpcChannel.McpCatalog_Sync, (event, packageId?: string) => {
+  const checkCatalogSender = (event: Electron.IpcMainInvokeEvent) => {
     if (event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
       throw new Error('Invalid MCP catalog caller')
     }
-    return mcpCatalogService.sync(packageId)
+  }
+  ipcMain.handle(IpcChannel.McpCatalog_WebInstall, (event) => {
+    checkCatalogSender(event)
+    return takeStoreInstalls()
+  })
+  ipcMain.handle(IpcChannel.McpCatalog_Sync, (event, packageId?: string, ticket?: string) => {
+    checkCatalogSender(event)
+    return mcpCatalogService.sync(packageId, ticket)
   })
   ipcMain.handle(IpcChannel.Mcp_GetSatelliteIP, async () => {
     // 通过IPC向renderer进程请求MCP配置

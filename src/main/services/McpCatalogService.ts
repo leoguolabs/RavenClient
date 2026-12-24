@@ -157,23 +157,39 @@ export class McpCatalogService {
     return { command: local.command, dataDirectory, version: local.release.version }
   }
 
-  sync(packageId?: string): Promise<McpCatalogSnapshot> {
-    const operation = this.queue.then(() => this.syncCatalog(packageId))
+  sync(packageId?: string, ticket?: string): Promise<McpCatalogSnapshot> {
+    const operation = this.queue.then(() => this.syncCatalog(packageId, ticket))
     this.queue = operation.catch(() => undefined)
     return operation
   }
 
-  private async syncCatalog(packageId?: string): Promise<McpCatalogSnapshot> {
+  private async syncCatalog(packageId?: string, ticket?: string): Promise<McpCatalogSnapshot> {
     if (packageId !== undefined) mcpPackageId.parse(packageId)
     const connection = this.getConnection()
     const installedById = await this.localPackages(connection.root)
     const installed = [...installedById.values()].map(({ release }) => release)
     const snapshot: McpCatalogSnapshot = { releases: [], installed, errors: {} }
-    if (!connection.token) return snapshot
+    if (!connection.token) return ticket ? { ...snapshot, error: 'ticket' } : snapshot
 
     const endpoint = `${connection.baseUrl.href.replace(/\/+$/, '')}/api/v1/mcp-catalog`
     const headers = { Authorization: `Bearer ${connection.token}` }
+    let requested: McpCatalogRelease | undefined
     try {
+      if (ticket !== undefined) {
+        if (!/^[a-f0-9]{64}$/.test(ticket)) return { ...snapshot, error: 'ticket' }
+        const claim = await fetch(`${endpoint}/install/claim`, {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ticket }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(15_000)
+        })
+        if (!claim.ok) return { ...snapshot, error: claim.status >= 500 ? 'service' : 'ticket' }
+        requested = mcpReleaseSchema.parse(await claim.json())
+        if (requested.target !== currentTarget) return { ...snapshot, error: 'unavailable' }
+        packageId = requested.id
+        snapshot.requestedId = requested.id
+      }
       const response = await fetch(`${endpoint}?target=${currentTarget}`, {
         headers,
         redirect: 'error',
@@ -187,10 +203,20 @@ export class McpCatalogService {
       return { ...snapshot, error: 'service' }
     }
 
+    let candidates = snapshot.releases
+    if (requested) {
+      const release = snapshot.releases.find((entry) => entry.id === requested.id)
+      if (!release || release.version !== requested.version || release.sha256 !== requested.sha256) {
+        return { ...snapshot, error: 'ticket' }
+      }
+      // The web request must not install any other package, even during a catalog update.
+      candidates = [release]
+    }
+
     if (packageId && !installedById.has(packageId) && !snapshot.releases.some((entry) => entry.id === packageId))
       snapshot.errors[packageId] = 'unavailable'
 
-    for (const release of snapshot.releases) {
+    for (const release of candidates) {
       const current = installedById.get(release.id)
       if (!current && release.id !== LX10_PACKAGE_ID && release.id !== packageId) continue
       if (current && compareMcpVersions(release.version, current.release.version) <= 0) continue

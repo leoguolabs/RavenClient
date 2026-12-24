@@ -326,8 +326,20 @@ const api = {
       ipcRenderer.invoke(IpcChannel.Mcp_GetServerVersion, server)
   },
   mcpCatalog: {
-    sync: (packageId?: string): Promise<import('@shared/mcpCatalog').McpCatalogSnapshot> =>
-      ipcRenderer.invoke(IpcChannel.McpCatalog_Sync, packageId)
+    sync: (packageId?: string, ticket?: string): Promise<import('@shared/mcpCatalog').McpCatalogSnapshot> =>
+      ipcRenderer.invoke(IpcChannel.McpCatalog_Sync, packageId, ticket),
+    onWebInstall: (callback: (ticket: string) => void) => {
+      // Subscribe before draining links received during startup or sign-in.
+      const drain = async () => {
+        const tickets: string[] = await ipcRenderer.invoke(IpcChannel.McpCatalog_WebInstall)
+        tickets.forEach(callback)
+      }
+      ipcRenderer.on(IpcChannel.McpCatalog_WebInstall, drain)
+      void drain()
+      return () => {
+        ipcRenderer.removeListener(IpcChannel.McpCatalog_WebInstall, drain)
+      }
+    }
   },
   python: {
     execute: (script: string, context?: Record<string, any>, timeout?: number) =>

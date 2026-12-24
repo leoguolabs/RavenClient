@@ -28,6 +28,7 @@ import { packagingService } from './services/packagingService'
 import {
   CHERRY_STUDIO_PROTOCOL,
   handleProtocolUrl,
+  RAVEN_PROTOCOL,
   registerProtocolClient,
   setupAppImageDeepLink
 } from './services/ProtocolClient'
@@ -402,7 +403,9 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   const handleOpenUrl = (args: string[]) => {
-    const url = args.find((arg) => arg.startsWith(CHERRY_STUDIO_PROTOCOL + '://'))
+    const url = args.find(
+      (arg) => arg.startsWith(RAVEN_PROTOCOL + '://') || arg.startsWith(CHERRY_STUDIO_PROTOCOL + '://')
+    )
     if (url) handleProtocolUrl(url)
   }
 

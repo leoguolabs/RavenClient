@@ -13,15 +13,17 @@ const errorLabel: Record<McpCatalogError, string> = {
   service: 'settings.mcp.catalog.errors.service',
   signature: 'settings.mcp.catalog.errors.signature',
   startup: 'settings.mcp.catalog.errors.startup',
+  ticket: 'settings.mcp.catalog.errors.ticket',
   unavailable: 'settings.mcp.catalog.errors.unavailable'
 }
 
 const McpCatalogPage: FC = () => {
   const { t } = useTranslation()
   const { config } = useRavenAccount()
-  const { snapshot, sync, syncing } = useMcpCatalog()
+  const { snapshot, sync, syncing, installing } = useMcpCatalog()
   const navigate = useNavigate()
   const installedById = new Map(snapshot.installed.map((entry) => [entry.id, entry]))
+  const requested = snapshot.requestedId && installedById.get(snapshot.requestedId)
   const publishedIds = new Set(snapshot.releases.map((entry) => entry.id))
   const items = new Map(snapshot.installed.map((entry) => [entry.id, entry]))
   snapshot.releases.forEach((entry) => items.set(entry.id, entry))
@@ -38,7 +40,15 @@ const McpCatalogPage: FC = () => {
             {t('settings.mcp.catalog.sync')}
           </Button>
         </Heading>
-        {snapshot.error && <Alert type="warning" showIcon message={t(errorLabel[snapshot.error])} />}
+        {installing && <Alert type="info" showIcon message={t('settings.mcp.catalog.installing')} />}
+        {!installing && snapshot.error && <Alert type="warning" showIcon message={t(errorLabel[snapshot.error])} />}
+        {!installing && !snapshot.error && requested && !snapshot.errors[requested.id] && (
+          <Alert
+            type="success"
+            showIcon
+            message={t('settings.mcp.catalog.installed', { name: requested.name, version: requested.version })}
+          />
+        )}
         {items.size === 0 &&
           (syncing ? (
             <EmptyState>

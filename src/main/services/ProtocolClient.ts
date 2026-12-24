@@ -4,17 +4,21 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 
 import { loggerService } from '@logger'
+import { IpcChannel } from '@shared/IpcChannel'
 import { app } from 'electron'
 
 import { handleProvidersProtocolUrl } from './urlschema/handle-providers'
 import { handleMcpProtocolUrl } from './urlschema/mcp-install'
+import { queueStoreInstall } from './urlschema/mcp-store'
 import { windowService } from './WindowService'
 
 const logger = loggerService.withContext('ProtocolClient')
 
+export const RAVEN_PROTOCOL = 'raven'
 export const CHERRY_STUDIO_PROTOCOL = 'cherrystudio'
 
 export function registerProtocolClient(app: Electron.App) {
+  if (app.isPackaged && process.platform !== 'darwin') app.setAsDefaultProtocolClient(RAVEN_PROTOCOL)
   if (process.defaultApp) {
     if (process.argv.length >= 2) {
       app.setAsDefaultProtocolClient(CHERRY_STUDIO_PROTOCOL, process.execPath, [process.argv[1]])
@@ -25,7 +29,23 @@ export function registerProtocolClient(app: Electron.App) {
 }
 
 export function handleProtocolUrl(url: string) {
-  if (!url) return
+  if (url?.startsWith(RAVEN_PROTOCOL + '://')) {
+    if (!queueStoreInstall(url)) return
+    if (!app.isReady()) {
+      // A user-initiated install must surface sign-in even when launch-to-tray is enabled.
+      void app.whenReady().then(() => {
+        windowService.getMainWindow()?.once('ready-to-show', () => {
+          void app.dock?.show()
+          windowService.showMainWindow()
+        })
+      })
+      return
+    }
+    windowService.showMainWindow()
+    windowService.getMainWindow()?.webContents.send(IpcChannel.McpCatalog_WebInstall)
+    return
+  }
+  if (!url?.startsWith(CHERRY_STUDIO_PROTOCOL + '://') || !URL.canParse(url)) return
   // Process the URL that was used to open the app
   // The url will be in the format: cherrystudio://data?param1=value1&param2=value2
 
@@ -70,11 +90,7 @@ export async function setupAppImageDeepLink(): Promise<void> {
   logger.debug('AppImage environment detected on Linux, setting up deep link.')
 
   try {
-    const appPath = app.getPath('exe')
-    if (!appPath) {
-      logger.error('Could not determine App path.')
-      return
-    }
+    const appPath = process.env.APPIMAGE
 
     const homeDir = app.getPath('home')
     const applicationsDir = path.join(homeDir, '.local', 'share', 'applications')
@@ -87,11 +103,11 @@ export async function setupAppImageDeepLink(): Promise<void> {
     // %U allows passing the URL to the application
     // NoDisplay=true hides it from the regular application menu
     const desktopFileContent = `[Desktop Entry]
-Name=Cherry Studio
-Exec=${escapePathForExec(appPath)} %U
+Name=Raven
+Exec="${appPath.replace(/(["\\`$])/g, '\\$1')}" %U
 Terminal=false
 Type=Application
-MimeType=x-scheme-handler/${CHERRY_STUDIO_PROTOCOL};
+MimeType=x-scheme-handler/${CHERRY_STUDIO_PROTOCOL};x-scheme-handler/${RAVEN_PROTOCOL};
 NoDisplay=true
 `
 

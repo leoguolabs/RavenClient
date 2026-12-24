@@ -23,13 +23,14 @@ export const mcpReleaseSchema = mcpManifestSchema.extend({
 })
 
 export type McpCatalogRelease = z.infer<typeof mcpReleaseSchema>
-export type McpCatalogError = 'service' | 'signature' | 'archive' | 'startup' | 'unavailable'
+export type McpCatalogError = 'service' | 'signature' | 'archive' | 'startup' | 'unavailable' | 'ticket'
 
 export interface McpCatalogSnapshot {
   releases: McpCatalogRelease[]
   installed: McpCatalogRelease[]
   errors: Record<string, McpCatalogError>
   error?: McpCatalogError
+  requestedId?: string
 }
 
 export const managedMcpServerId = (packageId: string) => `raven-mcp-${packageId}`

@@ -3378,9 +3378,12 @@
           "service": "RavenAIService の MCP ストアに接続できません。",
           "signature": "HTTP サービスのリリースには信頼できる署名が必要です。",
           "startup": "新しい MCP の stdio 起動確認に失敗しました。",
+          "ticket": "インストール要求が無効です。同じサービスとアカウントでストアを更新し、再試行してください。",
           "unavailable": "このプラットフォームでは利用できません。"
         },
         "install": "インストール",
+        "installed": "{{name}} {{version}} をインストールしました",
+        "installing": "MCP を検証してインストールしています…",
         "localVersion": "ローカル版",
         "publishedVersion": "公開版",
         "sync": "同期",
