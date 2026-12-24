@@ -1,9 +1,11 @@
 import { createHash, verify } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { access, chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { networkInterfaces } from 'node:os'
 import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { loggerService } from '@logger'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -29,6 +31,10 @@ const logger = loggerService.withContext('McpCatalogService')
 const currentTarget = `${process.platform}-${process.arch}`
 const releasesSchema = z.array(mcpReleaseSchema).max(4096)
 const MANIFEST_LIMIT = 32 * 1024
+// Pin only the default nr-test catalog. Its signing key stays on the service.
+const NR_TEST_CATALOG_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAwPfXCWnakrRxKjvMu+s1p6/5FwdQQvokQCUe4dq1Flc=
+-----END PUBLIC KEY-----`
 
 class CatalogError extends Error {
   constructor(readonly code: McpCatalogError) {
@@ -40,10 +46,11 @@ function executableName(release: McpCatalogRelease) {
   return release.target.startsWith('win32-') ? 'server.exe' : 'server'
 }
 
-type LocalPackage = { release: McpCatalogRelease; command: string }
+type LocalPackage = { release: McpCatalogRelease; command: string; bundled?: boolean }
 
 export class McpCatalogService {
   private queue: Promise<unknown> = Promise.resolve()
+  private listener?: AbortController
 
   private getConnection() {
     const baseUrl = new URL(configManager.getRavenAIServiceBaseUrl())
@@ -90,7 +97,8 @@ export class McpCatalogService {
   }
 
   private async bundledCommand(root: string, bundled: string, release: McpCatalogRelease) {
-    const destination = this.packageDirectory(root, release)
+    // A store install must activate the executable it just downloaded and probed.
+    const destination = this.packageDirectory(path.join(root, 'bundled'), release)
     const command = path.join(destination, executableName(release))
     try {
       await access(command)
@@ -139,7 +147,7 @@ export class McpCatalogService {
       const installed = packages.get(LX10_PACKAGE_ID)
       if (!installed || compareMcpVersions(release.version, installed.release.version) > 0) {
         const command = await this.bundledCommand(root, bundled, release)
-        packages.set(release.id, { release, command })
+        packages.set(release.id, { release, command, bundled: true })
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -161,6 +169,56 @@ export class McpCatalogService {
     const operation = this.queue.then(() => this.syncCatalog(packageId, ticket))
     this.queue = operation.catch(() => undefined)
     return operation
+  }
+
+  stopListening() {
+    this.listener?.abort()
+    this.listener = undefined
+  }
+
+  listenForInstalls(onTicket: (ticket: string) => void) {
+    if (this.listener || !configManager.getRavenAIServiceAuthToken()) return
+    const controller = new AbortController()
+    this.listener = controller
+    void this.waitForInstalls(controller.signal, onTicket).finally(() => {
+      if (this.listener === controller) this.listener = undefined
+    })
+  }
+
+  private async waitForInstalls(signal: AbortSignal, onTicket: (ticket: string) => void) {
+    while (!signal.aborted) {
+      try {
+        const { baseUrl, token } = this.getConnection()
+        if (!token) return
+        const endpoint = `${baseUrl.href.replace(/\/+$/, '')}/api/v1/mcp-catalog/install/wait?target=${currentTarget}`
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          redirect: 'error',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)])
+        })
+        if (response.status === 204) continue
+        if (!response.ok) throw new Error('MCP install notifications unavailable')
+        const { ticket, address } = await response.json()
+        // Behind a shared proxy or NAT, leave selection to the local URL handler.
+        const local = Object.values(networkInterfaces())
+          .flat()
+          .some((entry) => entry?.address === address)
+        if (
+          local &&
+          typeof ticket === 'string' &&
+          /^[a-f0-9]{64}$/.test(ticket) &&
+          !signal.aborted &&
+          token === configManager.getRavenAIServiceAuthToken() &&
+          baseUrl.href === this.getConnection().baseUrl.href
+        ) {
+          onTicket(ticket)
+        }
+      } catch {
+        // Older services still support URL handoff. Avoid retrying in a tight loop.
+        await delay(30_000, undefined, { signal }).catch(() => undefined)
+      }
+    }
   }
 
   private async syncCatalog(packageId?: string, ticket?: string): Promise<McpCatalogSnapshot> {
@@ -219,7 +277,18 @@ export class McpCatalogService {
     for (const release of candidates) {
       const current = installedById.get(release.id)
       if (!current && release.id !== LX10_PACKAGE_ID && release.id !== packageId) continue
-      if (current && compareMcpVersions(release.version, current.release.version) <= 0) continue
+      if (current) {
+        const order = compareMcpVersions(release.version, current.release.version)
+        if (order < 0) {
+          if (requested) snapshot.errors[release.id] = 'unavailable'
+          continue
+        }
+        // Background sync keeps the built-in version. A web install explicitly selects the signed store copy.
+        if (order === 0 && !(requested && current.bundled)) {
+          if (requested && current.release.sha256 !== release.sha256) snapshot.errors[release.id] = 'archive'
+          continue
+        }
+      }
       try {
         await this.verifyPublication(connection.baseUrl, release)
         await this.install(connection, release, endpoint, headers, installedById)
@@ -236,12 +305,11 @@ export class McpCatalogService {
     const keyFile = process.env.RAVEN_MCP_CATALOG_PUBLIC_KEY_FILE
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(baseUrl.hostname)
     if (!keyFile && (baseUrl.protocol === 'https:' || local)) return
-    if (!keyFile || !release.signature) throw new CatalogError('signature')
+    if (!release.signature) throw new CatalogError('signature')
     const payload = [release.id, release.target, release.version, release.sha256, release.size].join('\n')
-    const key = await readFile(keyFile).catch(() => {
-      throw new CatalogError('signature')
-    })
+    if (!keyFile && baseUrl.href !== 'http://10.60.11.3:8085/') throw new CatalogError('signature')
     try {
+      const key = keyFile ? await readFile(keyFile) : NR_TEST_CATALOG_KEY
       if (verify(null, Buffer.from(payload), key, Buffer.from(release.signature, 'base64'))) return
     } catch {
       // Treat malformed signatures and keys the same as an unknown publisher.

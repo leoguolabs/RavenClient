@@ -36,6 +36,7 @@ import * as NutstoreService from './services/NutstoreService'
 import ObsidianVaultService from './services/ObsidianVaultService'
 import { packageService } from './services/PackageService'
 import { packagingService } from './services/packagingService'
+import { handleProtocolUrl } from './services/ProtocolClient'
 import { proxyManager } from './services/ProxyManager'
 import { pythonService } from './services/PythonService'
 import { FileServiceManager } from './services/remotefile/FileServiceManager'
@@ -238,6 +239,7 @@ export function registerIpc(mainWindow: BrowserWindow, app: Electron.App) {
   }))
 
   ipcMain.handle(IpcChannel.RavenAIService_SetAuthToken, (_event, token: string | undefined) => {
+    mcpCatalogService.stopListening()
     configManager.setRavenAIServiceAuthToken(token)
   })
 
@@ -676,8 +678,10 @@ export function registerIpc(mainWindow: BrowserWindow, app: Electron.App) {
       throw new Error('Invalid MCP catalog caller')
     }
   }
+  mainWindow.once('closed', () => mcpCatalogService.stopListening())
   ipcMain.handle(IpcChannel.McpCatalog_WebInstall, (event) => {
     checkCatalogSender(event)
+    mcpCatalogService.listenForInstalls((ticket) => handleProtocolUrl(`raven://mcp-store/install?ticket=${ticket}`))
     return takeStoreInstalls()
   })
   ipcMain.handle(IpcChannel.McpCatalog_Sync, (event, packageId?: string, ticket?: string) => {
